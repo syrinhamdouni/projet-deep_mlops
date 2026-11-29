@@ -1,0 +1,16 @@
+services:
+  api:
+    image: ${FARMPULSE_IMAGE:?FARMPULSE_IMAGE is required}
+    container_name: farmpulse-production
+    restart: unless-stopped
+    ports:
+      - "8002:8000"
+    volumes:
+      - "${FARMPULSE_MODELS_PATH:-./models}:/app/models:ro"
+      - "./backend/monitoring.db:/app/backend/monitoring.db"
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-farmpulse-45a83}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+      MLFLOW_TRACING_ENABLED: ${MLFLOW_TRACING_ENABLED:-false}
+      MLFLOW_EXPERIMENT_NAME: ${MLFLOW_EXPERIMENT_NAME:-FarmPulse-API-Tracing}
