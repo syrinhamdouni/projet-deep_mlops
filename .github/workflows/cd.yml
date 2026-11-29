@@ -38,6 +38,9 @@ jobs:
           tags: ${{ steps.image.outputs.image }}:${{ github.sha }}
 
   deploy-staging:
+  defaults:
+  run:
+    shell: powershell
     needs: build-and-push
     runs-on: [self-hosted, Windows, X64]
     environment: staging
@@ -106,6 +109,9 @@ jobs:
           Write-Host "Staging deployment and health check successful."
 
   deploy-production:
+  defaults:
+  run:
+    shell: powershell
     needs: [build-and-push, deploy-staging]
     runs-on: [self-hosted, Windows, X64]
     environment: production
