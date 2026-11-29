@@ -40,7 +40,7 @@ jobs:
   deploy-staging:
     defaults:
       run:
-        shell: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        shell: powershell
     needs: build-and-push
     runs-on: [self-hosted, Windows, X64]
     environment: staging
@@ -111,7 +111,7 @@ jobs:
   deploy-production:
     defaults:
       run:
-        shell: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {0}
+        shell: powershell
     needs: [build-and-push, deploy-staging]
     runs-on: [self-hosted, Windows, X64]
     environment: production
