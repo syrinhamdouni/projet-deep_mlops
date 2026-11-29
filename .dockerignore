@@ -1,4 +1,4 @@
-.git
+﻿.git
 .venv
 venv
 __pycache__
@@ -8,4 +8,26 @@ mlruns
 mlflow.db
 mlflow.db-*
 mlartifacts
-frontend/node_modules
+.env
+.env.*
+!.env.example
+frontend/bi_ai11/.dart_tool
+frontend/bi_ai11/build
+frontend/bi_ai11/.flutter-plugins
+frontend/bi_ai11/.flutter-plugins-dependencies
+frontend/bi_ai11/android/.gradle
+frontend/bi_ai11/ios/Pods
+frontend/bi_ai11/ios/Flutter/ephemeral
+
+# DVC and model artifacts (mounted at runtime)
+.dvc
+models/
+models_backup_before_dvc/
+
+# Files not needed by the API image
+notebooks/
+backend/tests/
+
+# Persistent monitoring database (mounted at runtime)
+backend/monitoring.db
+backend/monitoring.db-*

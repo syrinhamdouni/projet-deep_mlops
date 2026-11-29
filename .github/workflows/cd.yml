@@ -1,0 +1,174 @@
+name: CD - Docker Staging and Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Define lowercase image name
+        id: image
+        shell: bash
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          push: true
+          tags: ${{ steps.image.outputs.image }}:${{ github.sha }}
+
+  deploy-staging:
+    needs: build-and-push
+    runs-on: [self-hosted, Windows, X64]
+    environment: staging
+    timeout-minutes: 15
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}:${{ github.sha }}
+      FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+      OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
+      MLFLOW_TRACING_ENABLED: "false"
+      MLFLOW_EXPERIMENT_NAME: FarmPulse-API-Tracing
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy and verify Staging
+        shell: pwsh
+        run: |
+          $env:GITHUB_TOKEN | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          if ($LASTEXITCODE -ne 0) { throw "GHCR login failed" }
+
+          $compose = "$env:GITHUB_WORKSPACE/docker-compose.staging.yml"
+          $previousImage = docker inspect farmpulse-staging --format '{{.Config.Image}}' 2>$null
+
+          docker compose -f $compose pull
+          if ($LASTEXITCODE -ne 0) { throw "Staging image pull failed" }
+
+          docker compose -f $compose up -d
+          if ($LASTEXITCODE -ne 0) { throw "Staging deployment failed" }
+
+          $healthy = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $response = Invoke-WebRequest http://127.0.0.1:8001/health -TimeoutSec 5
+              if ($response.StatusCode -eq 200) {
+                $healthy = $true
+                break
+              }
+            } catch {}
+            Start-Sleep -Seconds 5
+          }
+
+          if (-not $healthy) {
+            if (-not $previousImage) {
+              throw "Staging health check failed; no previous image available for rollback."
+            }
+            $env:FARMPULSE_IMAGE = $previousImage
+            docker compose -f $compose up -d
+            if ($LASTEXITCODE -ne 0) { throw 'Rollback deployment failed.' }
+            $rollbackHealthy = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $response = Invoke-WebRequest http://127.0.0.1:8001/health -TimeoutSec 5
+                if ($response.StatusCode -eq 200) {
+                  $rollbackHealthy = $true
+                  break
+                }
+              } catch {}
+              Start-Sleep -Seconds 5
+            }
+            if (-not $rollbackHealthy) { throw 'Rollback failed: previous image did not become healthy.' }
+            throw "Staging deployment failed; previous image restored successfully."
+          }
+
+          Write-Host "Staging deployment and health check successful."
+
+  deploy-production:
+    needs: [build-and-push, deploy-staging]
+    runs-on: [self-hosted, Windows, X64]
+    environment: production
+    timeout-minutes: 15
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}:${{ github.sha }}
+      FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+      OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
+      MLFLOW_TRACING_ENABLED: "false"
+      MLFLOW_EXPERIMENT_NAME: FarmPulse-API-Tracing
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy and verify Production
+        shell: pwsh
+        run: |
+          $env:GITHUB_TOKEN | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          if ($LASTEXITCODE -ne 0) { throw "GHCR login failed" }
+
+          $compose = "$env:GITHUB_WORKSPACE/docker-compose.production.yml"
+          $previousImage = docker inspect farmpulse-production --format '{{.Config.Image}}' 2>$null
+
+          docker compose -f $compose pull
+          if ($LASTEXITCODE -ne 0) { throw "Production image pull failed" }
+
+          docker compose -f $compose up -d
+          if ($LASTEXITCODE -ne 0) { throw "Production deployment failed" }
+
+          $healthy = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $response = Invoke-WebRequest http://127.0.0.1:8002/health -TimeoutSec 5
+              if ($response.StatusCode -eq 200) {
+                $healthy = $true
+                break
+              }
+            } catch {}
+            Start-Sleep -Seconds 5
+          }
+
+          if (-not $healthy) {
+            if (-not $previousImage) {
+              throw "Production health check failed; no previous image available for rollback."
+            }
+            $env:FARMPULSE_IMAGE = $previousImage
+            docker compose -f $compose up -d
+            if ($LASTEXITCODE -ne 0) { throw 'Rollback deployment failed.' }
+            $rollbackHealthy = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $response = Invoke-WebRequest http://127.0.0.1:8002/health -TimeoutSec 5
+                if ($response.StatusCode -eq 200) {
+                  $rollbackHealthy = $true
+                  break
+                }
+              } catch {}
+              Start-Sleep -Seconds 5
+            }
+            if (-not $rollbackHealthy) { throw 'Rollback failed: previous image did not become healthy.' }
+            throw "Production deployment failed; previous image restored successfully."
+          }
+
+          Write-Host "Production deployment and health check successful."

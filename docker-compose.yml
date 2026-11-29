@@ -1,4 +1,4 @@
-services:
+﻿services:
   api:
     build:
       context: .
@@ -7,19 +7,13 @@ services:
       - "8000:8000"
     volumes:
       - ./models:/app/models:ro
+      - ./backend/monitoring.db:/app/backend/monitoring.db
     environment:
-      - MLFLOW_TRACKING_URI=http://mlflow:5000
-    depends_on:
-      - mlflow
-  frontend:
-    build:
-      context: ./frontend
-    ports:
-      - "3000:80"
-    depends_on:
-      - api
-  mlflow:
-    image: ghcr.io/mlflow/mlflow:v2.19.0
-    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:///mlflow.db --default-artifact-root /mlruns
-    ports:
-      - "5000:5000"
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-farmpulse-45a83}
+      - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY:-}
+      - MLFLOW_TRACING_ENABLED=${MLFLOW_TRACING_ENABLED:-false}
+      - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI:-}
+      - MLFLOW_TRACKING_USERNAME=${MLFLOW_TRACKING_USERNAME:-}
+      - MLFLOW_TRACKING_PASSWORD=${MLFLOW_TRACKING_PASSWORD:-}
+      - MLFLOW_EXPERIMENT_NAME=${MLFLOW_EXPERIMENT_NAME:-FarmPulse-API-Tracing}
