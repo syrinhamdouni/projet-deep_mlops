@@ -59,7 +59,12 @@ jobs:
       - name: Deploy and verify Staging
         run: |
           $compose = "$env:GITHUB_WORKSPACE/docker-compose.staging.yml"
-          $previousImage = docker inspect farmpulse-staging --format '{{.Config.Image}}' 2>$null
+          $previousImage = $null
+          $stagingContainer = docker container ls -aq --filter "name=^/farmpulse-staging$"
+          if ($stagingContainer) {
+            $previousImage = docker inspect farmpulse-staging --format '{{.Config.Image}}'
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging container" }
+          }
 
           docker compose -f $compose pull
           if ($LASTEXITCODE -ne 0) { throw "Staging image pull failed" }
@@ -125,7 +130,12 @@ jobs:
       - name: Deploy and verify Production
         run: |
           $compose = "$env:GITHUB_WORKSPACE/docker-compose.production.yml"
-          $previousImage = docker inspect farmpulse-production --format '{{.Config.Image}}' 2>$null
+          $previousImage = $null
+          $productionContainer = docker container ls -aq --filter "name=^/farmpulse-production$"
+          if ($productionContainer) {
+            $previousImage = docker inspect farmpulse-production --format '{{.Config.Image}}'
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Production container" }
+          }
 
           docker compose -f $compose pull
           if ($LASTEXITCODE -ne 0) { throw "Production image pull failed" }
