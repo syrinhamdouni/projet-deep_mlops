@@ -46,7 +46,6 @@ jobs:
     environment: staging
     timeout-minutes: 15
     env:
-      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
       FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}:${{ github.sha }}
       FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -58,13 +57,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Deploy and verify Staging
-
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:GHCR_TOKEN)) { throw "GHCR_TOKEN is EMPTY in staging" }
-          Write-Host "GHCR_TOKEN is present in staging"
-          $env:GHCR_TOKEN | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          if ($LASTEXITCODE -ne 0) { throw "GHCR login failed" }
-
           $compose = "$env:GITHUB_WORKSPACE/docker-compose.staging.yml"
           $previousImage = docker inspect farmpulse-staging --format '{{.Config.Image}}' 2>$null
 
@@ -119,7 +112,6 @@ jobs:
     environment: production
     timeout-minutes: 15
     env:
-      GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
       FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}:${{ github.sha }}
       FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -131,12 +123,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Deploy and verify Production
-
         run: |
-
-          $env:GHCR_TOKEN | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          if ($LASTEXITCODE -ne 0) { throw "GHCR login failed" }
-
           $compose = "$env:GITHUB_WORKSPACE/docker-compose.production.yml"
           $previousImage = docker inspect farmpulse-production --format '{{.Config.Image}}' 2>$null
 
