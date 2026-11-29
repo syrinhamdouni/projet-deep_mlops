@@ -60,6 +60,8 @@ jobs:
       - name: Deploy and verify Staging
 
         run: |
+          if ([string]::IsNullOrWhiteSpace($env:GHCR_TOKEN)) { throw "GHCR_TOKEN is EMPTY in staging" }
+          Write-Host "GHCR_TOKEN is present in staging"
           $env:GHCR_TOKEN | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           if ($LASTEXITCODE -ne 0) { throw "GHCR login failed" }
 
@@ -131,6 +133,7 @@ jobs:
       - name: Deploy and verify Production
 
         run: |
+
           $env:GHCR_TOKEN | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           if ($LASTEXITCODE -ne 0) { throw "GHCR login failed" }
 
