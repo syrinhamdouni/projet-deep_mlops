@@ -75,7 +75,7 @@ jobs:
           $healthy = $false
           for ($i = 0; $i -lt 30; $i++) {
             try {
-              $response = Invoke-WebRequest http://127.0.0.1:8001/health -TimeoutSec 5
+              $response = Invoke-WebRequest http://127.0.0.1:8001/health -TimeoutSec 5 -UseBasicParsing
               if ($response.StatusCode -eq 200) {
                 $healthy = $true
                 break
@@ -94,7 +94,7 @@ jobs:
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
               try {
-                $response = Invoke-WebRequest http://127.0.0.1:8001/health -TimeoutSec 5
+                $response = Invoke-WebRequest http://127.0.0.1:8001/health -TimeoutSec 5 -UseBasicParsing
                 if ($response.StatusCode -eq 200) {
                   $rollbackHealthy = $true
                   break
@@ -146,7 +146,7 @@ jobs:
           $healthy = $false
           for ($i = 0; $i -lt 30; $i++) {
             try {
-              $response = Invoke-WebRequest http://127.0.0.1:8002/health -TimeoutSec 5
+              $response = Invoke-WebRequest http://127.0.0.1:8002/health -TimeoutSec 5 -UseBasicParsing
               if ($response.StatusCode -eq 200) {
                 $healthy = $true
                 break
@@ -165,7 +165,7 @@ jobs:
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
               try {
-                $response = Invoke-WebRequest http://127.0.0.1:8002/health -TimeoutSec 5
+                $response = Invoke-WebRequest http://127.0.0.1:8002/health -TimeoutSec 5 -UseBasicParsing
                 if ($response.StatusCode -eq 200) {
                   $rollbackHealthy = $true
                   break
