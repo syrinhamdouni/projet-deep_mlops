@@ -44,7 +44,7 @@ jobs:
     needs: build-and-push
     runs-on: [self-hosted, Windows, X64]
     environment: staging
-    timeout-minutes: 15
+    timeout-minutes: 60
     env:
       FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}:${{ github.sha }}
       FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
@@ -115,7 +115,7 @@ jobs:
     needs: [build-and-push, deploy-staging]
     runs-on: [self-hosted, Windows, X64]
     environment: production
-    timeout-minutes: 15
+    timeout-minutes: 60
     env:
       FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}:${{ github.sha }}
       FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
