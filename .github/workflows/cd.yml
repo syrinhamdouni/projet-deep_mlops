@@ -1,7 +1,9 @@
 name: CD - Docker Staging and Production
 
 on:
-  push:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -11,16 +13,21 @@ permissions:
 
 jobs:
   build-and-push:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.image.outputs.image }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Define lowercase image name
         id: image
         shell: bash
-        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        run: |
+          SHA="${{ github.event.workflow_run.head_sha || github.sha }}"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}:${SHA}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -35,7 +42,7 @@ jobs:
           context: .
           file: backend/Dockerfile
           push: true
-          tags: ${{ steps.image.outputs.image }}:${{ github.sha }}
+          tags: ${{ steps.image.outputs.image }}
 
   deploy-staging:
     defaults:
@@ -44,9 +51,9 @@ jobs:
     needs: build-and-push
     runs-on: [self-hosted, Windows, X64]
     environment: staging
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
-      FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}:${{ github.sha }}
+      FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}
       FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
@@ -55,6 +62,8 @@ jobs:
       MLFLOW_EXPERIMENT_NAME: FarmPulse-API-Tracing
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Deploy and verify Staging
         run: |
@@ -66,40 +75,38 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging container" }
           }
 
-          docker compose -f $compose pull
+          docker compose -p farmpulse-staging -f $compose pull
           if ($LASTEXITCODE -ne 0) { throw "Staging image pull failed" }
 
-          docker compose -f $compose up -d
+          docker compose -p farmpulse-staging -f $compose up -d
           if ($LASTEXITCODE -ne 0) { throw "Staging deployment failed" }
 
+          $healthUrl = "http://127.0.0.1:8001/health"
           $healthy = $false
           for ($i = 0; $i -lt 30; $i++) {
-            try {
-              $response = Invoke-WebRequest http://127.0.0.1:8001/health -TimeoutSec 5 -UseBasicParsing
-              if ($response.StatusCode -eq 200) {
-                $healthy = $true
-                break
-              }
-            } catch {}
+            & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $healthy = $true
+              break
+            }
             Start-Sleep -Seconds 5
           }
 
           if (-not $healthy) {
+            docker compose -p farmpulse-staging -f $compose logs --tail 100 api
             if (-not $previousImage) {
               throw "Staging health check failed; no previous image available for rollback."
             }
             $env:FARMPULSE_IMAGE = $previousImage
-            docker compose -f $compose up -d
+            docker compose -p farmpulse-staging -f $compose up -d
             if ($LASTEXITCODE -ne 0) { throw 'Rollback deployment failed.' }
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
-              try {
-                $response = Invoke-WebRequest http://127.0.0.1:8001/health -TimeoutSec 5 -UseBasicParsing
-                if ($response.StatusCode -eq 200) {
-                  $rollbackHealthy = $true
-                  break
-                }
-              } catch {}
+              & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+              if ($LASTEXITCODE -eq 0) {
+                $rollbackHealthy = $true
+                break
+              }
               Start-Sleep -Seconds 5
             }
             if (-not $rollbackHealthy) { throw 'Rollback failed: previous image did not become healthy.' }
@@ -115,21 +122,27 @@ jobs:
     needs: [build-and-push, deploy-staging]
     runs-on: [self-hosted, Windows, X64]
     environment: production
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
-      FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}:${{ github.sha }}
+      FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}
       FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
       OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
       MLFLOW_TRACING_ENABLED: "false"
       MLFLOW_EXPERIMENT_NAME: FarmPulse-API-Tracing
+      GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+      PROMETHEUS_PORT: "9091"
+      GRAFANA_PORT: "3002"
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Deploy and verify Production
         run: |
           $compose = "$env:GITHUB_WORKSPACE/docker-compose.production.yml"
+          $monitoringCompose = "$env:GITHUB_WORKSPACE/docker-compose.monitoring.yml"
           $previousImage = $null
           $productionContainer = docker container ls -aq --filter "name=^/farmpulse-production$"
           if ($productionContainer) {
@@ -137,40 +150,38 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Production container" }
           }
 
-          docker compose -f $compose pull
+          docker compose -p farmpulse-production -f $compose -f $monitoringCompose pull
           if ($LASTEXITCODE -ne 0) { throw "Production image pull failed" }
 
-          docker compose -f $compose up -d
+          docker compose -p farmpulse-production -f $compose -f $monitoringCompose up -d
           if ($LASTEXITCODE -ne 0) { throw "Production deployment failed" }
 
+          $healthUrl = "http://127.0.0.1:8002/health"
           $healthy = $false
           for ($i = 0; $i -lt 30; $i++) {
-            try {
-              $response = Invoke-WebRequest http://127.0.0.1:8002/health -TimeoutSec 5 -UseBasicParsing
-              if ($response.StatusCode -eq 200) {
-                $healthy = $true
-                break
-              }
-            } catch {}
+            & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $healthy = $true
+              break
+            }
             Start-Sleep -Seconds 5
           }
 
           if (-not $healthy) {
+            docker compose -p farmpulse-production -f $compose -f $monitoringCompose logs --tail 100
             if (-not $previousImage) {
               throw "Production health check failed; no previous image available for rollback."
             }
             $env:FARMPULSE_IMAGE = $previousImage
-            docker compose -f $compose up -d
+            docker compose -p farmpulse-production -f $compose -f $monitoringCompose up -d
             if ($LASTEXITCODE -ne 0) { throw 'Rollback deployment failed.' }
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
-              try {
-                $response = Invoke-WebRequest http://127.0.0.1:8002/health -TimeoutSec 5 -UseBasicParsing
-                if ($response.StatusCode -eq 200) {
-                  $rollbackHealthy = $true
-                  break
-                }
-              } catch {}
+              & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+              if ($LASTEXITCODE -eq 0) {
+                $rollbackHealthy = $true
+                break
+              }
               Start-Sleep -Seconds 5
             }
             if (-not $rollbackHealthy) { throw 'Rollback failed: previous image did not become healthy.' }

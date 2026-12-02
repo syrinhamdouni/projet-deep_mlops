@@ -193,6 +193,7 @@ def _load_main_with_mocks(monkeypatch, tmp_path: Path):
 
     mock_engine = _build_mock_engine(tmp_path)
     recorded_monitor_calls: list[tuple[str, float, float]] = []
+    recorded_monitor_errors: list[str] = []
 
     class _MockEngineFactory:
         def __new__(cls, *_args, **_kwargs):
@@ -202,8 +203,17 @@ def _load_main_with_mocks(monkeypatch, tmp_path: Path):
         def __init__(self, *_args, **_kwargs):
             pass
 
-        def record(self, label: str, confidence: float, latency_ms: float) -> None:
+        def record(
+            self,
+            label: str,
+            confidence: float,
+            latency_ms: float,
+            input_brightness: float | None = None,
+        ) -> None:
             recorded_monitor_calls.append((label, confidence, latency_ms))
+
+        def record_error(self, error_type: str) -> None:
+            recorded_monitor_errors.append(error_type)
 
         def snapshot(self) -> dict[str, Any]:
             return {"prediction_count": len(recorded_monitor_calls)}
@@ -216,6 +226,7 @@ def _load_main_with_mocks(monkeypatch, tmp_path: Path):
         module=main_module,
         engine=mock_engine,
         monitor_calls=recorded_monitor_calls,
+        monitor_errors=recorded_monitor_errors,
     )
 
 
@@ -314,6 +325,7 @@ def test_predict_endpoint_tracing_enabled_creates_nested_spans_and_handles_inval
 
     assert bad_response.status_code == 400
     assert bad_response.json()["detail"] == "Uploaded file is not a valid image"
+    assert env.monitor_errors == ["invalid_image"]
     assert [s.name for s in recorded_spans] == ["prediction", "image_preprocessing"]
     assert recorded_spans[0].attributes.get("error_type") == "ValueError"
     bad_serialized = json.dumps([s.attributes for s in recorded_spans])

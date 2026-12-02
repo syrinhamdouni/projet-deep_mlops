@@ -1,4 +1,6 @@
 
+import sqlite3
+
 from backend.app.monitoring import PredictionMonitor
 
 
@@ -61,5 +63,61 @@ def test_empty_monitoring_database_returns_empty_metrics(tmp_path):
     assert metrics["mean_confidence"] is None
     assert metrics["mean_latency_ms"] is None
     assert metrics["drift_status"] == "collecting"
+
+    monitor.close()
+
+
+def test_input_brightness_drift_compares_recent_inputs_with_prior_30_days(
+    tmp_path,
+):
+    monitor = PredictionMonitor({"healthy": 1.0}, tmp_path / "monitoring.db")
+
+    for _ in range(30):
+        monitor.record("healthy", 0.9, 10.0, 0.3)
+    with sqlite3.connect(tmp_path / "monitoring.db") as connection:
+        connection.execute(
+            "UPDATE predictions SET timestamp = datetime('now', '-2 days')"
+        )
+    for _ in range(30):
+        monitor.record("healthy", 0.9, 10.0, 0.9)
+
+    metrics = monitor.snapshot()
+
+    assert metrics["prediction_count"] == 60
+    assert metrics["prediction_count_24h"] == 30
+    assert metrics["input_mean_brightness"] == 0.9
+    assert metrics["input_brightness_psi"] >= 0.2
+    assert metrics["input_drift_status"] == "drift_suspected"
+
+    monitor.close()
+
+
+def test_monitoring_migrates_existing_database_and_exports_prometheus_metrics(
+    tmp_path,
+):
+    db_path = tmp_path / "legacy.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE predictions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                label TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                latency_ms REAL NOT NULL
+            )
+            """
+        )
+
+    monitor = PredictionMonitor({"healthy": 1.0}, db_path)
+    monitor.record("healthy", 0.8, 12.0, 0.5)
+    monitor.record_error("invalid_image")
+
+    metrics = monitor.prometheus_metrics()
+
+    assert "farmpulse_predictions_total 1" in metrics
+    assert "farmpulse_prediction_errors_total 1" in metrics
+    assert 'farmpulse_prediction_class_count_24h{class="healthy"} 1' in metrics
+    assert "farmpulse_prediction_drift_suspected" not in metrics
 
     monitor.close()
