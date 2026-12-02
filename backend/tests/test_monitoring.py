@@ -85,7 +85,7 @@ def test_input_brightness_drift_compares_recent_inputs_with_prior_30_days(
 
     assert metrics["prediction_count"] == 60
     assert metrics["prediction_count_24h"] == 30
-    assert metrics["input_mean_brightness"] == 0.9
+    assert abs(metrics["input_mean_brightness"] - 0.9) < 1e-9
     assert metrics["input_brightness_psi"] >= 0.2
     assert metrics["input_drift_status"] == "drift_suspected"
 
