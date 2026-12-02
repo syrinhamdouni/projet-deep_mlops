@@ -78,10 +78,32 @@ jobs:
           docker compose -p farmpulse-staging -f $compose pull
           if ($LASTEXITCODE -ne 0) { throw "Staging image pull failed" }
 
-          docker compose -p farmpulse-staging -f $compose up -d
-          if ($LASTEXITCODE -ne 0) { throw "Staging deployment failed" }
+          if ($stagingContainer) {
+            docker rm -f farmpulse-staging
+            if ($LASTEXITCODE -ne 0) { throw "Could not replace the previous Staging container" }
+          }
 
           $healthUrl = "http://127.0.0.1:8001/health"
+          docker compose -p farmpulse-staging -f $compose up -d
+          if ($LASTEXITCODE -ne 0) {
+            docker compose -p farmpulse-staging -f $compose logs --tail 100 api
+            if (-not $previousImage) { throw "Staging deployment failed; no previous image is available for rollback." }
+            $env:FARMPULSE_IMAGE = $previousImage
+            docker compose -p farmpulse-staging -f $compose up -d
+            if ($LASTEXITCODE -ne 0) { throw "Staging startup failed and rollback deployment failed." }
+            $rollbackHealthy = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+              if ($LASTEXITCODE -eq 0) {
+                $rollbackHealthy = $true
+                break
+              }
+              Start-Sleep -Seconds 5
+            }
+            if (-not $rollbackHealthy) { throw "Staging startup failed and previous image did not become healthy." }
+            throw "Staging startup failed; previous image restored."
+          }
+
           $healthy = $false
           for ($i = 0; $i -lt 30; $i++) {
             & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
@@ -153,10 +175,32 @@ jobs:
           docker compose -p farmpulse-production -f $compose -f $monitoringCompose pull
           if ($LASTEXITCODE -ne 0) { throw "Production image pull failed" }
 
-          docker compose -p farmpulse-production -f $compose -f $monitoringCompose up -d
-          if ($LASTEXITCODE -ne 0) { throw "Production deployment failed" }
+          if ($productionContainer) {
+            docker rm -f farmpulse-production
+            if ($LASTEXITCODE -ne 0) { throw "Could not replace the previous Production container" }
+          }
 
           $healthUrl = "http://127.0.0.1:8002/health"
+          docker compose -p farmpulse-production -f $compose -f $monitoringCompose up -d
+          if ($LASTEXITCODE -ne 0) {
+            docker compose -p farmpulse-production -f $compose -f $monitoringCompose logs --tail 100
+            if (-not $previousImage) { throw "Production deployment failed; no previous image is available for rollback." }
+            $env:FARMPULSE_IMAGE = $previousImage
+            docker compose -p farmpulse-production -f $compose -f $monitoringCompose up -d
+            if ($LASTEXITCODE -ne 0) { throw "Production startup failed and rollback deployment failed." }
+            $rollbackHealthy = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+              if ($LASTEXITCODE -eq 0) {
+                $rollbackHealthy = $true
+                break
+              }
+              Start-Sleep -Seconds 5
+            }
+            if (-not $rollbackHealthy) { throw "Production startup failed and previous image did not become healthy." }
+            throw "Production startup failed; previous image restored."
+          }
+
           $healthy = $false
           for ($i = 0; $i -lt 30; $i++) {
             & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
