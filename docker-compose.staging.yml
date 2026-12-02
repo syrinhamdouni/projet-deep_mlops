@@ -5,11 +5,16 @@ services:
     restart: unless-stopped
     ports:
       - "8001:8000"
-    volumes:
-      - "${FARMPULSE_MODELS_PATH:-./models}:/app/models:ro"
     environment:
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-farmpulse-45a83}
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
       MLFLOW_TRACING_ENABLED: ${MLFLOW_TRACING_ENABLED:-false}
       MLFLOW_EXPERIMENT_NAME: ${MLFLOW_EXPERIMENT_NAME:-FarmPulse-API-Tracing}
+      FARMPULSE_MONITORING_DB: /app/backend/data/monitoring.db
+    volumes:
+      - "${FARMPULSE_MODELS_PATH:-./models}:/app/models:ro"
+      - farmpulse-staging-monitoring:/app/backend/data
+
+volumes:
+  farmpulse-staging-monitoring:

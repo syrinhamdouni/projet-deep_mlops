@@ -4,7 +4,14 @@ from io import BytesIO
 import pytest
 from backend.app.main import engine, health, monitoring_metrics, predict, prediction_monitor
 from fastapi import HTTPException, UploadFile
+from PIL import Image
 from starlette.datastructures import Headers
+
+
+def _image_bytes():
+    buffer = BytesIO()
+    Image.new("RGB", (8, 8), color=(34, 139, 34)).save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
 def test_health_contract():
@@ -25,7 +32,7 @@ def test_accepts_image_with_generic_content_type(monkeypatch):
     )
     monkeypatch.setattr(prediction_monitor, "record", lambda *args: None)
     upload = UploadFile(
-        BytesIO(b"image bytes"),
+        BytesIO(_image_bytes()),
         filename="plant.jpg",
         headers=Headers({"content-type": "application/octet-stream"}),
     )
@@ -37,8 +44,10 @@ def test_accepts_image_with_generic_content_type(monkeypatch):
     assert response.gradcam_base64 == "cG5n"
 
 
-def test_rejects_invalid_image_bytes(monkeypatch):
+def test_rejects_invalid_image_bytes(monkeypatch, caplog):
     monkeypatch.setattr(engine, "session", object())
+    recorded_errors = []
+    monkeypatch.setattr(prediction_monitor, "record_error", recorded_errors.append)
 
     def reject_invalid_image(_image_bytes):
         raise ValueError("Uploaded file is not a valid image")
@@ -55,6 +64,8 @@ def test_rejects_invalid_image_bytes(monkeypatch):
 
     assert error.value.status_code == 400
     assert error.value.detail == "Uploaded file is not a valid image"
+    assert recorded_errors == ["invalid_image"]
+    assert '"event": "prediction_failed"' in caplog.text
 
 
 def test_monitoring_endpoint_reports_empty_state():
@@ -75,7 +86,7 @@ def test_prediction_latency_is_non_negative(monkeypatch):
     monkeypatch.setattr(prediction_monitor, "record", lambda *args: None)
 
     upload = UploadFile(
-        BytesIO(b"image bytes"),
+        BytesIO(_image_bytes()),
         filename="plant.jpg",
         headers=Headers({"content-type": "image/png"}),
     )
@@ -84,3 +95,12 @@ def test_prediction_latency_is_non_negative(monkeypatch):
 
     assert response.latency_ms >= 0
     assert isinstance(response.latency_ms, float)
+
+
+def test_prometheus_endpoint_returns_metrics_text():
+    from backend.app.main import prometheus_metrics
+
+    response = asyncio.run(prometheus_metrics())
+
+    assert response.media_type.startswith("text/plain")
+    assert "farmpulse_predictions_total" in response.body.decode()

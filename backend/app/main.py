@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import io
+import json
 import logging
 import math
 import os
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+from PIL import Image, ImageStat
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from google.auth.exceptions import GoogleAuthError, TransportError
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2.id_token import verify_firebase_token
+from starlette.responses import PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.inference import InferenceEngine
@@ -34,7 +39,10 @@ engine = InferenceEngine(
 )
 prediction_monitor = PredictionMonitor(
     engine.training_class_distribution,
-    ROOT / "backend" / "monitoring.db",
+    os.getenv(
+        "FARMPULSE_MONITORING_DB",
+        str(ROOT / "backend" / "monitoring.db"),
+    ),
 )
 app = FastAPI(title="FarmPulse Plant Disease API", version="1.0.0")
 app.add_middleware(
@@ -93,6 +101,14 @@ async def metadata() -> dict:
 @app.get("/monitoring/metrics")
 async def monitoring_metrics() -> dict:
     return prediction_monitor.snapshot()
+
+
+@app.get("/metrics", include_in_schema=False)
+async def prometheus_metrics() -> PlainTextResponse:
+    return PlainTextResponse(
+        prediction_monitor.prometheus_metrics(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
 
 
 @app.get("/weather/current")
@@ -245,7 +261,31 @@ async def predict(file: UploadFile = File(...)) -> PredictionResponse:
             predictions, gradcam_base64 = engine.predict(image_bytes)
         except ValueError as exc:
             root_span.set_attribute("error_type", type(exc).__name__)
+            prediction_monitor.record_error("invalid_image")
+            logger.warning(
+                json.dumps(
+                    {
+                        "event": "prediction_failed",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "error_type": type(exc).__name__,
+                        "reason": "invalid_image",
+                    }
+                )
+            )
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            root_span.set_attribute("error_type", type(exc).__name__)
+            prediction_monitor.record_error(type(exc).__name__)
+            logger.error(
+                json.dumps(
+                    {
+                        "event": "prediction_failed",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "error_type": type(exc).__name__,
+                    }
+                )
+            )
+            raise
 
         with tracing_span(
             name="prediction_response",
@@ -258,10 +298,26 @@ async def predict(file: UploadFile = File(...)) -> PredictionResponse:
             },
         ) as response_span:
             latency = (time.perf_counter() - started) * 1000
+            with Image.open(io.BytesIO(image_bytes)) as image:
+                with image.convert("RGB") as rgb_image:
+                    brightness = sum(ImageStat.Stat(rgb_image).mean) / (3 * 255)
             prediction_monitor.record(
                 str(predictions[0]["label"]),
                 float(predictions[0]["confidence"]),
                 latency,
+                brightness,
+            )
+            logger.info(
+                json.dumps(
+                    {
+                        "event": "prediction_succeeded",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "predicted_class": str(predictions[0]["label"]),
+                        "confidence": float(predictions[0]["confidence"]),
+                        "latency_ms": round(latency, 3),
+                        "model_version": "onnx-1",
+                    }
+                )
             )
             response = PredictionResponse(
                 predicted_class=str(predictions[0]["label"]),

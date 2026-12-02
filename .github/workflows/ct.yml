@@ -1,0 +1,98 @@
+name: CT - Continuous Retraining
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      execute_training:
+        description: Execute DVC retraining
+        required: true
+        default: "false"
+        type: boolean
+  push:
+    branches: [main]
+    paths:
+      - "data/raw.dvc"
+      - "params.yaml"
+      - "dvc.yaml"
+      - "src/data/**"
+      - "src/models/**"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  continuous-training:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install MLOps dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt dvc
+
+      - name: Configure DVC remote
+        env:
+          DVC_REMOTE_URL: ${{ secrets.DVC_REMOTE_URL }}
+          DVC_REMOTE_USERNAME: ${{ secrets.DVC_REMOTE_USERNAME }}
+          DVC_REMOTE_PASSWORD: ${{ secrets.DVC_REMOTE_PASSWORD }}
+        run: |
+          if [ -z "$DVC_REMOTE_URL" ]; then
+            echo "DVC_REMOTE_URL is required for Continuous Training." >&2
+            exit 1
+          fi
+          python -m dvc remote modify storage url "$DVC_REMOTE_URL"
+          if [ -n "$DVC_REMOTE_USERNAME" ]; then
+            python -m dvc remote modify storage --local user "$DVC_REMOTE_USERNAME"
+          fi
+          if [ -n "$DVC_REMOTE_PASSWORD" ]; then
+            python -m dvc remote modify storage --local password "$DVC_REMOTE_PASSWORD"
+          fi
+          python -m dvc pull -r storage
+
+      - name: Retraining preflight
+        run: python -m dvc repro --dry
+
+      - name: Execute DVC training
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.execute_training == true) }}
+        run: |
+          python -m dvc repro
+          python -m dvc push -r storage
+
+      - name: Commit updated DVC lock
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.execute_training == true) }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dvc.lock params.yaml models/*.json 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git diff --cached --stat
+            git commit -m "chore: update DVC retraining artifacts [skip ci]"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Record CT artifacts
+        if: ${{ always() }}
+        run: |
+          mkdir -p ct-artifacts
+          if [ -f mlflow.db ]; then cp mlflow.db ct-artifacts/mlflow.db; fi
+          if [ -f dvc.lock ]; then cp dvc.lock ct-artifacts/dvc.lock; fi
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: farmpulse-ct-${{ github.sha }}
+          path: ct-artifacts/
+          if-no-files-found: warn
