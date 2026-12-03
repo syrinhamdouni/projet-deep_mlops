@@ -59,6 +59,7 @@ jobs:
     env:
       FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}
       FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
+      FARMPULSE_PYTHON: C:/Users/HP/Desktop/farmpulse/venv/Scripts/python.exe
       DVC_REMOTE_URL: ${{ secrets.DVC_REMOTE_URL }}
       DVC_REMOTE_USERNAME: ${{ secrets.DVC_REMOTE_USERNAME }}
       DVC_REMOTE_PASSWORD: ${{ secrets.DVC_REMOTE_PASSWORD }}
@@ -72,28 +73,29 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
       - name: Restore versioned Staging model
         run: |
           if ([string]::IsNullOrWhiteSpace($env:DVC_REMOTE_URL)) {
             throw "DVC_REMOTE_URL is required to deploy the versioned Staging model."
           }
-          python -m pip install --disable-pip-version-check dvc==3.67.1
-          if ($LASTEXITCODE -ne 0) { throw "DVC installation failed." }
-          python -m dvc remote modify storage url $env:DVC_REMOTE_URL --local
+          if (-not (Test-Path $env:FARMPULSE_PYTHON)) {
+            throw "Runner Python not found: $env:FARMPULSE_PYTHON"
+          }
+          $dvcVersion = & $env:FARMPULSE_PYTHON -c "import dvc; print(dvc.__version__)"
+          if ($LASTEXITCODE -ne 0 -or $dvcVersion.Trim() -ne "3.67.1") {
+            throw "Runner Python must have DVC 3.67.1 installed."
+          }
+          & $env:FARMPULSE_PYTHON -m dvc remote modify storage url $env:DVC_REMOTE_URL --local
           if ($LASTEXITCODE -ne 0) { throw "Could not configure the DVC remote URL." }
           if ($env:DVC_REMOTE_USERNAME) {
-            python -m dvc remote modify storage --local user $env:DVC_REMOTE_USERNAME
+            & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local user $env:DVC_REMOTE_USERNAME
             if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote username." }
           }
           if ($env:DVC_REMOTE_PASSWORD) {
-            python -m dvc remote modify storage --local password $env:DVC_REMOTE_PASSWORD
+            & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local password $env:DVC_REMOTE_PASSWORD
             if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote password." }
           }
-          python -m dvc pull -r storage models/model.onnx
+          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/model.onnx
           if ($LASTEXITCODE -ne 0) { throw "Could not restore the versioned ONNX model from DVC." }
           $modelSource = Join-Path $env:GITHUB_WORKSPACE "models"
           $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:GITHUB_SHA
@@ -196,6 +198,7 @@ jobs:
     env:
       FARMPULSE_IMAGE: ${{ needs.build-and-push.outputs.image }}
       FARMPULSE_MODELS_PATH: C:/Users/HP/Desktop/farmpulse/models
+      FARMPULSE_PYTHON: C:/Users/HP/Desktop/farmpulse/venv/Scripts/python.exe
       DVC_REMOTE_URL: ${{ secrets.DVC_REMOTE_URL }}
       DVC_REMOTE_USERNAME: ${{ secrets.DVC_REMOTE_USERNAME }}
       DVC_REMOTE_PASSWORD: ${{ secrets.DVC_REMOTE_PASSWORD }}
@@ -212,28 +215,29 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
       - name: Restore versioned Production model
         run: |
           if ([string]::IsNullOrWhiteSpace($env:DVC_REMOTE_URL)) {
             throw "DVC_REMOTE_URL is required to deploy the versioned Production model."
           }
-          python -m pip install --disable-pip-version-check dvc==3.67.1
-          if ($LASTEXITCODE -ne 0) { throw "DVC installation failed." }
-          python -m dvc remote modify storage url $env:DVC_REMOTE_URL --local
+          if (-not (Test-Path $env:FARMPULSE_PYTHON)) {
+            throw "Runner Python not found: $env:FARMPULSE_PYTHON"
+          }
+          $dvcVersion = & $env:FARMPULSE_PYTHON -c "import dvc; print(dvc.__version__)"
+          if ($LASTEXITCODE -ne 0 -or $dvcVersion.Trim() -ne "3.67.1") {
+            throw "Runner Python must have DVC 3.67.1 installed."
+          }
+          & $env:FARMPULSE_PYTHON -m dvc remote modify storage url $env:DVC_REMOTE_URL --local
           if ($LASTEXITCODE -ne 0) { throw "Could not configure the DVC remote URL." }
           if ($env:DVC_REMOTE_USERNAME) {
-            python -m dvc remote modify storage --local user $env:DVC_REMOTE_USERNAME
+            & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local user $env:DVC_REMOTE_USERNAME
             if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote username." }
           }
           if ($env:DVC_REMOTE_PASSWORD) {
-            python -m dvc remote modify storage --local password $env:DVC_REMOTE_PASSWORD
+            & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local password $env:DVC_REMOTE_PASSWORD
             if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote password." }
           }
-          python -m dvc pull -r storage models/model.onnx
+          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/model.onnx
           if ($LASTEXITCODE -ne 0) { throw "Could not restore the versioned ONNX model from DVC." }
           $modelSource = Join-Path $env:GITHUB_WORKSPACE "models"
           $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:GITHUB_SHA
