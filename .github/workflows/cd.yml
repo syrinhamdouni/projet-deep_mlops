@@ -118,7 +118,10 @@ jobs:
           if ($stagingContainer) {
             $previousImage = docker inspect farmpulse-staging --format '{{.Config.Image}}'
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging container" }
-            $previousModelsPath = docker inspect farmpulse-staging --format '{{range .Mounts}}{{if eq .Destination "/app/models"}}{{.Source}}{{end}}{{end}}'
+            $inspectOutput = docker inspect farmpulse-staging
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging mounts." }
+            $containerInfo = ConvertFrom-Json -InputObject ($inspectOutput -join "`n")
+            $previousModelsPath = ($containerInfo[0].Mounts | Where-Object { $_.Destination -eq "/app/models" } | Select-Object -First 1).Source
             if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($previousModelsPath)) {
               throw "Could not determine the previous Staging model path for rollback."
             }
@@ -263,7 +266,10 @@ jobs:
           if ($productionContainer) {
             $previousImage = docker inspect farmpulse-production --format '{{.Config.Image}}'
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Production container" }
-            $previousModelsPath = docker inspect farmpulse-production --format '{{range .Mounts}}{{if eq .Destination "/app/models"}}{{.Source}}{{end}}{{end}}'
+            $inspectOutput = docker inspect farmpulse-production
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Production mounts." }
+            $containerInfo = ConvertFrom-Json -InputObject ($inspectOutput -join "`n")
+            $previousModelsPath = ($containerInfo[0].Mounts | Where-Object { $_.Destination -eq "/app/models" } | Select-Object -First 1).Source
             if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($previousModelsPath)) {
               throw "Could not determine the previous Production model path for rollback."
             }
