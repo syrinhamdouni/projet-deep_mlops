@@ -1,0 +1,5 @@
+outs:
+- md5: 651c21fe4ac1e94a13b97f8746b13712
+  size: 16020480
+  hash: md5
+  path: model.onnx.data
