@@ -1,4 +1,6 @@
 [core]
-    remote = storage
+    remote = dagshub
 ['remote "storage"']
     url = ../../dvc-storage
+['remote "dagshub"']
+    url = https://dagshub.com/syrinhamdouni/projet-deep_mlops.dvc

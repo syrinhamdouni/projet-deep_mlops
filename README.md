@@ -6,10 +6,31 @@ an ONNX model through FastAPI.
 
 ## Architecture
 
-`data/raw` is versioned with DVC. The training pipeline creates a stratified
+FarmPulse classifies PlantVillage leaf images into disease classes. `data/raw`
+is versioned with DVC. The training pipeline creates a stratified
 train/validation/test split, fine-tunes EfficientNet-B0, logs parameters and
-metrics to MLflow, and exports the best checkpoint to ONNX. The FastAPI service
-loads that ONNX artifact and the React client calls `/predict`.
+metrics to MLflow, registers model versions, and exports the selected
+checkpoint to ONNX. FastAPI serves predictions to the Flutter client.
+
+```mermaid
+flowchart LR
+    A[PlantVillage data] --> B[DVC versioning]
+    B --> C[DVC preprocessing and split]
+    C --> D[PyTorch training]
+    D --> E[MLflow tracking and registry]
+    D --> F[Evaluation]
+    F --> G[ONNX export]
+    G --> H[FastAPI prediction API]
+    H --> I[Flutter application]
+    H --> J[SQLite prediction logs]
+    J --> K[Prometheus]
+    K --> L[Grafana dashboard and alerts]
+    C --> M[Prefect scheduled workflows]
+    D --> M
+    N[GitHub Actions CI] --> O[GHCR image]
+    O --> P[Staging health check]
+    P --> Q[Production deployment and rollback]
+```
 
 ## Run locally
 
@@ -22,9 +43,9 @@ python -m src.data.prepare
 python -m src.models.train
 python -m src.models.export_onnx
 uvicorn backend.app.main:app --reload --port 8000
-cd frontend
-npm install
-npm run dev
+Set-Location frontend\bi_ai11
+flutter pub get
+flutter run
 ```
 
 The dataset must be present in `data/raw`. If it is stored remotely, restore it
@@ -57,21 +78,40 @@ The API container installs the lean runtime set in
 `backend/requirements-api.txt`; training and test dependencies remain in
 `backend/requirements.txt`.
 
+To run the DVC training pipeline in its reproducible training image:
+
+```powershell
+docker build -f Dockerfile.train -t farmpulse-train .
+$project = (Get-Location).Path
+docker run --rm --mount "type=bind,source=$project,target=/workspace" farmpulse-train pull
+docker run --rm --mount "type=bind,source=$project,target=/workspace" farmpulse-train repro
+docker run --rm --mount "type=bind,source=$project,target=/workspace" farmpulse-train push
+```
+
+Configure DVC credentials locally before running these commands. The mounted
+project directory contains the DVC config and cache; do not put credentials in
+the image.
+
 ## CI/CD/CT on GitHub Actions
 
 The repository has three GitHub workflows:
 
 - `CI`: runs on every push and pull request. It installs backend dependencies,
-  runs Ruff and Pytest, checks the Flutter application, and builds the API
-  container.
+  runs Ruff and Pytest, checks the Flutter application, validates Prefect
+  flows, and builds both API and training containers.
 - `CD - Docker Staging and Production`: starts only after a successful CI run
   on `main`, or by manual dispatch. It builds and pushes the image to GHCR,
-  deploys it on the Windows self-hosted runner to staging, checks `/health`,
-  and then deploys and checks production. A failed health check restores the
-  previous image.
+  restores the matching ONNX model from DVC, deploys to staging, checks
+  `/health`, and then deploys and checks production. Each release keeps an
+  immutable model directory; a failed deployment restores the previous image
+  and model directory.
 - `CT - Continuous Retraining`: runs weekly, on `push` changes affecting data
-  or training files, or manually. The scheduled run executes DVC training; a
-  manual run executes training only when `execute_training=true`.
+  or training files, or manually. Scheduled and data/code-triggered runs
+  execute the production EfficientNet evaluation/export path (not comparison
+  baselines) and push versioned outputs; a manual run executes training only
+  when `execute_training=true`. It commits the updated DVC lock and metrics
+  and explicitly dispatches CI, since pushes made with `GITHUB_TOKEN` do not
+  start a new workflow automatically.
 
 Configure these repository or environment secrets before using deployment:
 
@@ -105,18 +145,29 @@ git push origin main
 
 After the push, open `Actions` in GitHub. The runner must remain online for the
 staging and production jobs. If CI fails, CD is not started. Continuous
-Training needs a real DVC remote configured with `DVC_REMOTE_URL`; the local
-Windows DVC path is intentionally not portable to GitHub-hosted runners.
+Training and deployment need a real DVC remote configured with
+`DVC_REMOTE_URL`; the local Windows DVC path is intentionally not portable to
+GitHub-hosted runners. The self-hosted runner keeps each commit's ONNX files
+under `C:\Users\HP\Desktop\farmpulse\deploy-models\<commit-sha>` so rollback
+can restore the exact model paired with the previous image.
 
 ## DVC data and model versioning
 
 The PlantVillage source dataset is tracked by `data/raw.dvc`; processed data
 and model files are outputs of the stages in `dvc.yaml` and their checksums are
 recorded in `dvc.lock`. Commit `data/raw.dvc`, `dvc.yaml`, `dvc.lock`, and
-`params.yaml` to Git when recording a dataset or pipeline version. The local
-DVC remote is configured in `.dvc/config` and resolves to
-`C:\Users\HP\Desktop\dvc-storage` on the current machine; it is not a shared
-or portable remote.
+`params.yaml` to Git when recording a dataset or pipeline version. The
+repository's default DVC remote is DagsHub; configure credentials locally or
+set the DVC secrets in GitHub Actions. A developer-specific local remote may be
+used for experiments, but it is not a team-shared source of truth.
+
+For local DagsHub access, provide credentials through environment variables
+and store them only in DVC's local config:
+
+```powershell
+.\venv\Scripts\dvc.exe remote modify dagshub --local user $env:DVC_REMOTE_USERNAME
+.\venv\Scripts\dvc.exe remote modify dagshub --local password $env:DVC_REMOTE_PASSWORD
+```
 
 When intentionally recording a new dataset version, add it to DVC, upload its
 objects, and commit its pointer:
@@ -165,6 +216,36 @@ The first `dvc pull` restores that commit's versions; the second restores the
 original branch's versions after switching back. Ensure the corresponding DVC
 objects still exist in the configured remote. These steps switch versions;
 they do not execute `dvc repro`.
+
+## Prefect orchestration
+
+Prefect deployments in `prefect.yaml` schedule a daily pipeline/data check and
+a weekly incoming-data validation. The weekly flow does not import images or
+train until explicitly approved. Start Prefect on the Windows development or
+runner host:
+
+```powershell
+pip install -r orchestration\requirements.txt
+prefect server start
+```
+
+In another PowerShell window, create the process pool once, point the
+deployment at the checked-out project, and start its worker:
+
+```powershell
+prefect work-pool create farmpulse-process-pool --type process
+prefect variable set farmpulse_project_dir (Get-Location).Path
+prefect worker start --pool farmpulse-process-pool
+```
+
+In a third window, from the repository root, register both schedules:
+
+```powershell
+prefect deploy --all
+```
+
+The Prefect UI is at `http://127.0.0.1:4200`. Keep the server and worker
+running for scheduled executions.
 
 ## MLOps workflow
 
@@ -235,6 +316,9 @@ staging; the CD workflow checks `/health` and attempts rollback if the new
 container does not become healthy before promoting it to production. Keep the
 previous model/version available until the new deployment and its monitoring
 signals are stable.
+
+See [reports/model-performance-and-monitoring.md](reports/model-performance-and-monitoring.md)
+for the current offline evaluation snapshot and production-monitoring limits.
 
 The model is a multi-class classifier, so bounding boxes are not applicable to
 this dataset. The UI displays the predicted disease, confidence, top-k scores,

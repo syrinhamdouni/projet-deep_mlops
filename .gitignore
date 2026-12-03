@@ -26,6 +26,7 @@ __pycache__/
 # Secrets
 .env
 .env.*
+!.env.example
 
 # System
 .DS_Store
