@@ -1,6 +1,7 @@
 services:
   api:
     image: ${FARMPULSE_IMAGE:?FARMPULSE_IMAGE is required}
+    init: true
     container_name: farmpulse-staging
     restart: unless-stopped
     ports:

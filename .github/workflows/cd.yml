@@ -146,8 +146,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Staging image pull failed" }
 
           if ($stagingContainer) {
-            docker rm -f farmpulse-staging
-            if ($LASTEXITCODE -ne 0) { throw "Could not replace the previous Staging container" }
+            $previousContainerState = docker inspect farmpulse-staging --format '{{.State.Status}}'
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging container." }
+            if ($previousContainerState -eq 'running') {
+              docker stop --time 30 farmpulse-staging
+              if ($LASTEXITCODE -ne 0) { throw "Could not stop previous Staging container cleanly." }
+            }
+            $staleContainerName = "farmpulse-staging-stale-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+            docker rename farmpulse-staging $staleContainerName
+            if ($LASTEXITCODE -ne 0) { throw "Could not preserve previous Staging container as $staleContainerName" }
+            Write-Host "Previous Staging container preserved as $staleContainerName."
           }
 
           $healthUrl = "http://127.0.0.1:8001/health"
@@ -312,8 +320,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Production image pull failed" }
 
           if ($productionContainer) {
-            docker rm -f farmpulse-production
-            if ($LASTEXITCODE -ne 0) { throw "Could not replace the previous Production container" }
+            $previousContainerState = docker inspect farmpulse-production --format '{{.State.Status}}'
+            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Production container." }
+            if ($previousContainerState -eq 'running') {
+              docker stop --time 30 farmpulse-production
+              if ($LASTEXITCODE -ne 0) { throw "Could not stop previous Production container cleanly." }
+            }
+            $staleContainerName = "farmpulse-production-stale-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+            docker rename farmpulse-production $staleContainerName
+            if ($LASTEXITCODE -ne 0) { throw "Could not preserve previous Production container as $staleContainerName" }
+            Write-Host "Previous Production container preserved as $staleContainerName."
           }
 
           $healthUrl = "http://127.0.0.1:8002/health"
