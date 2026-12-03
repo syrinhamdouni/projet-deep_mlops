@@ -150,6 +150,10 @@ Training and deployment need a real DVC remote configured with
 GitHub-hosted runners. The self-hosted runner keeps each commit's ONNX files
 under `C:\Users\HP\Desktop\farmpulse\deploy-models\<commit-sha>` so rollback
 can restore the exact model paired with the previous image.
+Because CT does not use a GitHub environment, configure `DVC_REMOTE_URL` and
+any required DVC credentials as repository or organization secrets; secrets
+stored only in the `staging` or `production` environments will not be available
+to CT. Put deployment-only secrets in their corresponding environments.
 
 ## DVC data and model versioning
 
