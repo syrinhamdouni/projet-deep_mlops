@@ -87,6 +87,8 @@ jobs:
           }
           & $env:FARMPULSE_PYTHON -m dvc remote modify storage url $env:DVC_REMOTE_URL --local
           if ($LASTEXITCODE -ne 0) { throw "Could not configure the DVC remote URL." }
+          & $env:FARMPULSE_PYTHON -m dvc remote modify storage auth basic --local
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC basic authentication." }
           if ($env:DVC_REMOTE_USERNAME) {
             & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local user $env:DVC_REMOTE_USERNAME
             if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote username." }
@@ -229,6 +231,8 @@ jobs:
           }
           & $env:FARMPULSE_PYTHON -m dvc remote modify storage url $env:DVC_REMOTE_URL --local
           if ($LASTEXITCODE -ne 0) { throw "Could not configure the DVC remote URL." }
+          & $env:FARMPULSE_PYTHON -m dvc remote modify storage auth basic --local
+          if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC basic authentication." }
           if ($env:DVC_REMOTE_USERNAME) {
             & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local user $env:DVC_REMOTE_USERNAME
             if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote username." }
