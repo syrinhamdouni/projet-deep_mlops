@@ -21,7 +21,11 @@ on:
 
 permissions:
   contents: write
-  actions: read
+  actions: write
+
+concurrency:
+  group: farmpulse-continuous-training
+  cancel-in-progress: false
 
 jobs:
   continuous-training:
@@ -39,7 +43,7 @@ jobs:
       - name: Install MLOps dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r backend/requirements.txt dvc
+          python -m pip install -r backend/requirements.txt dvc==3.67.1
 
       - name: Configure DVC remote
         env:
@@ -51,36 +55,40 @@ jobs:
             echo "DVC_REMOTE_URL is required for Continuous Training." >&2
             exit 1
           fi
-          python -m dvc remote modify storage url "$DVC_REMOTE_URL"
+          python -m dvc remote modify storage url "$DVC_REMOTE_URL" --local
           if [ -n "$DVC_REMOTE_USERNAME" ]; then
             python -m dvc remote modify storage --local user "$DVC_REMOTE_USERNAME"
           fi
           if [ -n "$DVC_REMOTE_PASSWORD" ]; then
             python -m dvc remote modify storage --local password "$DVC_REMOTE_PASSWORD"
           fi
-          python -m dvc pull -r storage
+          python -m dvc pull -r storage data/raw data/processed models/best.pt models/model.onnx
 
       - name: Retraining preflight
-        run: python -m dvc repro --dry
+        run: python -m dvc repro --dry evaluate export
 
       - name: Execute DVC training
-        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.execute_training == true) }}
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.execute_training == true) }}
         run: |
-          python -m dvc repro
+          python -m dvc repro evaluate export
           python -m dvc push -r storage
 
       - name: Commit updated DVC lock
-        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.execute_training == true) }}
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.execute_training == true) }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add dvc.lock params.yaml models/*.json 2>/dev/null || true
+          git add dvc.lock params.yaml
+          for file in models/*.json; do
+            if [ -f "$file" ]; then git add -- "$file"; fi
+          done
           if ! git diff --cached --quiet; then
             git diff --cached --stat
-            git commit -m "chore: update DVC retraining artifacts [skip ci]"
+            git commit -m "chore: update DVC retraining artifacts"
             git push origin "HEAD:${GITHUB_REF_NAME}"
+            gh workflow run ci.yml --ref "$GITHUB_REF_NAME"
           fi
 
       - name: Record CT artifacts

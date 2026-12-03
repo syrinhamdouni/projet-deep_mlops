@@ -1,0 +1,14 @@
+FROM python:3.11-slim
+
+WORKDIR /workspace
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+COPY backend/requirements.txt /tmp/requirements.txt
+
+RUN pip install --no-cache-dir --default-timeout=120 --retries=10 \
+    -r /tmp/requirements.txt dvc==3.67.1
+
+ENTRYPOINT ["python", "-m", "dvc"]
+CMD ["repro"]
