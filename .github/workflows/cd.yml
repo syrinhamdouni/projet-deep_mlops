@@ -97,13 +97,19 @@ jobs:
             & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local password $env:DVC_REMOTE_PASSWORD
             if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote password." }
           }
-          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/model.onnx
-          if ($LASTEXITCODE -ne 0) { throw "Could not restore the versioned ONNX model from DVC." }
+          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/best.pt models/model.onnx
+          if ($LASTEXITCODE -ne 0) { throw "Could not restore the versioned model artifacts from DVC." }
           $modelSource = Join-Path $env:GITHUB_WORKSPACE "models"
+          foreach ($requiredModelFile in @("model.onnx", "model.json", "best.pt")) {
+            if (-not (Test-Path (Join-Path $modelSource $requiredModelFile))) {
+              throw "Required model artifact is missing: $requiredModelFile"
+            }
+          }
           $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:GITHUB_SHA
           New-Item -ItemType Directory -Force -Path $modelVersionPath | Out-Null
           Copy-Item (Join-Path $modelSource "model.onnx") $modelVersionPath -Force
           Copy-Item (Join-Path $modelSource "model.json") $modelVersionPath -Force
+          Copy-Item (Join-Path $modelSource "best.pt") $modelVersionPath -Force
           $externalData = Join-Path $modelSource "model.onnx.data"
           if (Test-Path $externalData) { Copy-Item $externalData $modelVersionPath -Force }
           $composeModelsPath = $modelVersionPath.Replace('\', '/')
@@ -126,6 +132,14 @@ jobs:
               throw "Could not determine the previous Staging model path for rollback."
             }
             $previousModelsPath = $previousModelsPath.Trim()
+            if (-not (Test-Path -LiteralPath $previousModelsPath -PathType Container)) {
+              throw "Previous release model directory is unavailable; refusing deployment without a valid rollback target."
+            }
+            foreach ($requiredModelFile in @("model.onnx", "model.json")) {
+              if (-not (Test-Path -LiteralPath (Join-Path $previousModelsPath $requiredModelFile) -PathType Leaf)) {
+                throw "Previous release model artifact is missing: $requiredModelFile"
+              }
+            }
           }
 
           docker compose -p farmpulse-staging -f $compose pull
@@ -186,7 +200,11 @@ jobs:
               }
               Start-Sleep -Seconds 5
             }
-            if (-not $rollbackHealthy) { throw 'Rollback failed: previous image did not become healthy.' }
+            if (-not $rollbackHealthy) {
+              docker compose -p farmpulse-staging -f $compose logs --tail 100 api
+              docker inspect farmpulse-staging --format '{{.State.Status}} {{.State.ExitCode}}'
+              throw 'Rollback failed: previous image did not become healthy.'
+            }
             throw "Staging deployment failed; previous image restored successfully."
           }
 
@@ -244,13 +262,19 @@ jobs:
             & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local password $env:DVC_REMOTE_PASSWORD
             if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote password." }
           }
-          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/model.onnx
-          if ($LASTEXITCODE -ne 0) { throw "Could not restore the versioned ONNX model from DVC." }
+          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/best.pt models/model.onnx
+          if ($LASTEXITCODE -ne 0) { throw "Could not restore the versioned model artifacts from DVC." }
           $modelSource = Join-Path $env:GITHUB_WORKSPACE "models"
+          foreach ($requiredModelFile in @("model.onnx", "model.json", "best.pt")) {
+            if (-not (Test-Path (Join-Path $modelSource $requiredModelFile))) {
+              throw "Required model artifact is missing: $requiredModelFile"
+            }
+          }
           $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:GITHUB_SHA
           New-Item -ItemType Directory -Force -Path $modelVersionPath | Out-Null
           Copy-Item (Join-Path $modelSource "model.onnx") $modelVersionPath -Force
           Copy-Item (Join-Path $modelSource "model.json") $modelVersionPath -Force
+          Copy-Item (Join-Path $modelSource "best.pt") $modelVersionPath -Force
           $externalData = Join-Path $modelSource "model.onnx.data"
           if (Test-Path $externalData) { Copy-Item $externalData $modelVersionPath -Force }
           $composeModelsPath = $modelVersionPath.Replace('\', '/')
@@ -274,6 +298,14 @@ jobs:
               throw "Could not determine the previous Production model path for rollback."
             }
             $previousModelsPath = $previousModelsPath.Trim()
+            if (-not (Test-Path -LiteralPath $previousModelsPath -PathType Container)) {
+              throw "Previous release model directory is unavailable; refusing deployment without a valid rollback target."
+            }
+            foreach ($requiredModelFile in @("model.onnx", "model.json")) {
+              if (-not (Test-Path -LiteralPath (Join-Path $previousModelsPath $requiredModelFile) -PathType Leaf)) {
+                throw "Previous release model artifact is missing: $requiredModelFile"
+              }
+            }
           }
 
           docker compose -p farmpulse-production -f $compose -f $monitoringCompose pull
@@ -334,7 +366,11 @@ jobs:
               }
               Start-Sleep -Seconds 5
             }
-            if (-not $rollbackHealthy) { throw 'Rollback failed: previous image did not become healthy.' }
+            if (-not $rollbackHealthy) {
+              docker compose -p farmpulse-production -f $compose -f $monitoringCompose logs --tail 100 api
+              docker inspect farmpulse-production --format '{{.State.Status}} {{.State.ExitCode}}'
+              throw 'Rollback failed: previous image did not become healthy.'
+            }
             throw "Production deployment failed; previous image restored successfully."
           }
 
