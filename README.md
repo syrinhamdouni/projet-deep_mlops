@@ -129,8 +129,11 @@ Register a Windows GitHub Actions runner on the host that serves staging and
 production. In GitHub, add labels `Windows`, `X64`, and `self-hosted`, create
 `staging` and `production` environments, and set Docker Desktop to use Linux
 containers. Give the runner access to `C:\Users\HP\Desktop\farmpulse`, Docker,
-and the model directory. GitHub Packages must allow the `GITHUB_TOKEN` to write
-packages.
+and the model directory. The runner must also have
+`C:\Users\HP\Desktop\farmpulse\venv\Scripts\python.exe` with DVC 3.67.1
+installed; deployment invokes this existing interpreter rather than installing
+Python or creating administrator-only symlinks. GitHub Packages must allow the
+`GITHUB_TOKEN` to write packages.
 
 Add, commit, and push the workflow and monitoring files. A push to `main`
 automatically runs CI and, only if CI succeeds, starts CD:
