@@ -168,7 +168,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Staging startup failed and rollback deployment failed." }
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
-              & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+              Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+              & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
               if ($LASTEXITCODE -eq 0) {
                 $rollbackHealthy = $true
                 break
@@ -181,7 +182,8 @@ jobs:
 
           $healthy = $false
           for ($i = 0; $i -lt 30; $i++) {
-            & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+            Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+            & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
             if ($LASTEXITCODE -eq 0) {
               $healthy = $true
               break
@@ -200,7 +202,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Rollback deployment failed.' }
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
-              & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+              Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+              & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
               if ($LASTEXITCODE -eq 0) {
                 $rollbackHealthy = $true
                 break
@@ -341,7 +344,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Production startup failed and rollback deployment failed." }
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
-              & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+              Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+              & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
               if ($LASTEXITCODE -eq 0) {
                 $rollbackHealthy = $true
                 break
@@ -354,7 +358,8 @@ jobs:
 
           $healthy = $false
           for ($i = 0; $i -lt 30; $i++) {
-            & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+            Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+            & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
             if ($LASTEXITCODE -eq 0) {
               $healthy = $true
               break
@@ -373,7 +378,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Rollback deployment failed.' }
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
-              & curl.exe --fail --silent --connect-timeout 2 --max-time 5 --output NUL $healthUrl 2>$null
+              Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+              & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
               if ($LASTEXITCODE -eq 0) {
                 $rollbackHealthy = $true
                 break
