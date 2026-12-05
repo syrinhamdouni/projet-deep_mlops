@@ -120,20 +120,64 @@ jobs:
           $previousImage = $null
           $previousModelsPath = $null
           $stagingContainer = docker container ls -aq --filter "name=^/farmpulse-staging$"
+          $healthUrl = "http://127.0.0.1:8001/health"
+
+          function Show-StagingDiagnostics {
+            param([string]$Label)
+
+            Write-Host ""
+            Write-Host "========== STAGING DIAGNOSTICS: $Label =========="
+
+            Write-Host "`n--- CONTAINER LIST ---"
+            docker ps -a --filter "name=farmpulse-staging" --no-trunc
+
+            Write-Host "`n--- CONTAINER STATE ---"
+            docker inspect farmpulse-staging --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} RestartCount={{.RestartCount}} StartedAt={{.State.StartedAt}} FinishedAt={{.State.FinishedAt}} Error={{.State.Error}}'
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "Could not inspect farmpulse-staging."
+            }
+
+            Write-Host "`n--- INTERNAL API HEALTH ---"
+            docker exec farmpulse-staging python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5); print('INTERNAL HTTP', r.status); print(r.read().decode())"
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "Internal API check failed."
+            }
+
+            Write-Host "`n--- HOST API HEALTH ---"
+            & curl.exe --noproxy "*" -i --max-time 10 $healthUrl
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "Host API check failed."
+            }
+
+            Write-Host "`n--- CONTAINER LOGS (timestamps, last 150 lines) ---"
+            docker logs --timestamps --tail 150 farmpulse-staging 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "Could not read container logs."
+            }
+
+            Write-Host "========== END STAGING DIAGNOSTICS =========="
+          }
+
           if ($stagingContainer) {
             $previousImage = docker inspect farmpulse-staging --format '{{.Config.Image}}'
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging container" }
+
             $inspectOutput = docker inspect farmpulse-staging
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging mounts." }
+
             $containerInfo = ConvertFrom-Json -InputObject ($inspectOutput -join "`n")
             $previousModelsPath = ($containerInfo[0].Mounts | Where-Object { $_.Destination -eq "/app/models" } | Select-Object -First 1).Source
-            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($previousModelsPath)) {
+
+            if ([string]::IsNullOrWhiteSpace($previousModelsPath)) {
               throw "Could not determine the previous Staging model path for rollback."
             }
+
             $previousModelsPath = $previousModelsPath.Trim()
+
             if (-not (Test-Path -LiteralPath $previousModelsPath -PathType Container)) {
               throw "Previous release model directory is unavailable; refusing deployment without a valid rollback target."
             }
+
             foreach ($requiredModelFile in @("model.onnx", "model.json")) {
               if (-not (Test-Path -LiteralPath (Join-Path $previousModelsPath $requiredModelFile) -PathType Leaf)) {
                 throw "Previous release model artifact is missing: $requiredModelFile"
@@ -147,28 +191,39 @@ jobs:
           if ($stagingContainer) {
             $previousContainerState = docker inspect farmpulse-staging --format '{{.State.Status}}'
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging container." }
+
             if ($previousContainerState -eq 'running') {
               docker stop --time 30 farmpulse-staging
               if ($LASTEXITCODE -ne 0) { throw "Could not stop previous Staging container cleanly." }
             }
+
             $staleContainerName = "farmpulse-staging-stale-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
             docker rename farmpulse-staging $staleContainerName
             if ($LASTEXITCODE -ne 0) { throw "Could not preserve previous Staging container as $staleContainerName" }
+
             Write-Host "Previous Staging container preserved as $staleContainerName."
           }
 
-          $healthUrl = "http://127.0.0.1:8001/health"
           docker compose -p farmpulse-staging -f $compose up -d
           if ($LASTEXITCODE -ne 0) {
-            docker compose -p farmpulse-staging -f $compose logs --tail 100 api
-            if (-not $previousImage) { throw "Staging deployment failed; no previous image is available for rollback." }
+            Show-StagingDiagnostics -Label "New deployment startup failed"
+
+            if (-not $previousImage) {
+              throw "Staging deployment failed; no previous image is available for rollback."
+            }
+
             $env:FARMPULSE_IMAGE = $previousImage
             $env:FARMPULSE_MODELS_PATH = $previousModelsPath
+
             docker compose -p farmpulse-staging -f $compose up -d
-            if ($LASTEXITCODE -ne 0) { throw "Staging startup failed and rollback deployment failed." }
+            if ($LASTEXITCODE -ne 0) {
+              Show-StagingDiagnostics -Label "Rollback startup command failed"
+              throw "Staging startup failed and rollback deployment failed."
+            }
+
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
-              Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+              Write-Host "Rollback health check attempt $($i + 1)/30: $healthUrl"
               & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
               if ($LASTEXITCODE -eq 0) {
                 $rollbackHealthy = $true
@@ -176,7 +231,12 @@ jobs:
               }
               Start-Sleep -Seconds 5
             }
-            if (-not $rollbackHealthy) { throw "Staging startup failed and previous image did not become healthy." }
+
+            if (-not $rollbackHealthy) {
+              Show-StagingDiagnostics -Label "Rollback health check failed"
+              throw "Staging startup failed and previous image did not become healthy."
+            }
+
             throw "Staging startup failed; previous image restored."
           }
 
@@ -192,17 +252,24 @@ jobs:
           }
 
           if (-not $healthy) {
-            docker compose -p farmpulse-staging -f $compose logs --tail 100 api
+            Show-StagingDiagnostics -Label "New deployment health check failed"
+
             if (-not $previousImage) {
               throw "Staging health check failed; no previous image available for rollback."
             }
+
             $env:FARMPULSE_IMAGE = $previousImage
             $env:FARMPULSE_MODELS_PATH = $previousModelsPath
+
             docker compose -p farmpulse-staging -f $compose up -d
-            if ($LASTEXITCODE -ne 0) { throw 'Rollback deployment failed.' }
+            if ($LASTEXITCODE -ne 0) {
+              Show-StagingDiagnostics -Label "Rollback deployment command failed"
+              throw 'Rollback deployment failed.'
+            }
+
             $rollbackHealthy = $false
             for ($i = 0; $i -lt 30; $i++) {
-              Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+              Write-Host "Rollback health check attempt $($i + 1)/30: $healthUrl"
               & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
               if ($LASTEXITCODE -eq 0) {
                 $rollbackHealthy = $true
@@ -210,11 +277,12 @@ jobs:
               }
               Start-Sleep -Seconds 5
             }
+
             if (-not $rollbackHealthy) {
-              docker compose -p farmpulse-staging -f $compose logs --tail 100 api
-              docker inspect farmpulse-staging --format '{{.State.Status}} {{.State.ExitCode}}'
+              Show-StagingDiagnostics -Label "Rollback health check failed"
               throw 'Rollback failed: previous image did not become healthy.'
             }
+
             throw "Staging deployment failed; previous image restored successfully."
           }
 
