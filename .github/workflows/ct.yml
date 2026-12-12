@@ -56,13 +56,14 @@ jobs:
             exit 1
           fi
           python -m dvc remote modify storage url "$DVC_REMOTE_URL" --local
+          python -m dvc remote modify storage auth basic --local
           if [ -n "$DVC_REMOTE_USERNAME" ]; then
             python -m dvc remote modify storage --local user "$DVC_REMOTE_USERNAME"
           fi
           if [ -n "$DVC_REMOTE_PASSWORD" ]; then
             python -m dvc remote modify storage --local password "$DVC_REMOTE_PASSWORD"
           fi
-          python -m dvc pull -r storage data/raw data/processed models/best.pt models/model.onnx
+          python -m dvc pull -r storage data/raw data/processed models/best.pt models/model.onnx models/model.onnx.data
 
       - name: Retraining preflight
         run: python -m dvc repro --dry evaluate export

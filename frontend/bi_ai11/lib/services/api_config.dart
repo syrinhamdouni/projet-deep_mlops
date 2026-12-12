@@ -4,7 +4,7 @@ class ApiConfig {
   static const String agendaApi = "http://192.168.1.127:8000";
   static const String diseaseApi = String.fromEnvironment(
     'DISEASE_API_URL',
-    defaultValue: 'http://192.168.43.80:8000',
+    defaultValue: 'http://10.0.2.2:8000',
   );
   static const String backendApi = String.fromEnvironment(
     'FARMPULSE_API_URL',

@@ -41,28 +41,33 @@ This project is a Flutter application. To run it locally:
 
 The diagnostic screen uploads the selected image to the FastAPI `/predict`
 endpoint. Start the API from the repository root with the exported ONNX model
-and `models/model.json` available:
+and `models/model.json` available. Load the root `.env` so the weather and
+chat endpoints can read their server-side keys:
 
 ```powershell
-uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn backend.app.main:app --reload --host 0.0.0.0 --port 8000 --env-file .env
 ```
 
-By default, the Flutter app uses `http://192.168.43.80:8000` for this
-development computer's current LAN address. Override it at build/run time when
-needed: use `http://10.0.2.2:8000` for the Android emulator, or the
-development computer's current LAN IP for a physical device. Keep the phone
-and computer on the same network and allow inbound TCP port 8000 in the
-computer's firewall.
+The default API address `http://10.0.2.2:8000` is for the Android emulator.
+For a physical Android device, use the computer's current LAN IP and keep
+both devices on the same Wi-Fi. Allow inbound TCP port 8000 from the local
+subnet in Windows Firewall. The FastAPI process must bind to `0.0.0.0`.
 
 ```powershell
+# Physical Android device
+flutter run --dart-define=DISEASE_API_URL=http://YOUR_PC_LAN_IP:8000
+
+# Android emulator
 flutter run --dart-define=DISEASE_API_URL=http://10.0.2.2:8000
 ```
 
 The API returns the predicted PlantVillage class, top-three confidence scores,
 and a Grad-CAM overlay as `gradcam_base64`. The backend needs the matching
 PyTorch checkpoint (`models/best.pt`) as well as the ONNX model and metadata.
-The overlay highlights image regions influencing the predicted class; it is
-not a precise lesion segmentation or treatment recommendation.
+On this CPU setup, image analysis can take tens of seconds. The app allows up
+to two minutes for a prediction. The overlay highlights image regions
+influencing the predicted class; it is not a precise lesion segmentation or
+treatment recommendation.
 
 ## Chatbot Groq setup
 

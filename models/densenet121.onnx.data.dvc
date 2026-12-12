@@ -1,0 +1,5 @@
+outs:
+- md5: a2900f03bfdc2dc9539e0b3593e5a108
+  size: 28120320
+  hash: md5
+  path: densenet121.onnx.data

@@ -102,6 +102,13 @@ stages:
       size: 2065
     params:
       params.yaml:
+        data:
+          raw_dir: data/raw
+          processed_dir: data/processed
+          image_size: 224
+          validation_size: 0.15
+          test_size: 0.15
+          seed: 42
         model:
           name: efficientnet_b0
           pretrained: true
@@ -152,6 +159,10 @@ stages:
           validation_size: 0.15
           test_size: 0.15
           seed: 42
+        model:
+          name: efficientnet_b0
+          pretrained: true
+          dropout: 0.3
         training:
           batch_size: 32
           epochs: 10
@@ -192,6 +203,9 @@ stages:
       hash: md5
       md5: df073eab0d72f21717ff7768a9bf8531
       size: 5274
+    params:
+      params.yaml:
+        data.image_size: 224
   evaluate_baseline:
     cmd: python -m src.models.evaluate --checkpoint models/baseline.pt --split
       test --image-size 224
@@ -245,3 +259,24 @@ stages:
       hash: md5
       md5: 87126ad1b33b6d48ac4980d0a32849e1
       size: 625059
+  export_densenet:
+    cmd: python -m src.models.export_onnx --checkpoint
+      models/densenet121_best.pt --output models/densenet121.onnx
+    deps:
+    - path: models/densenet121_best.pt
+      hash: md5
+      md5: 08e47cbdbc4acb1a6ff60828df7fa2d7
+      size: 28479446
+    - path: src/models/export_onnx.py
+      hash: md5
+      md5: afc7ae39c8f08f8d95fc8bfd2de07197
+      size: 1837
+    - path: src/models/model.py
+      hash: md5
+      md5: d632c311dbca3463d4b84c0d96b97459
+      size: 2353
+    outs:
+    - path: models/densenet121.onnx
+      hash: md5
+      md5: 10512682c7eeba0c1ff9dbfaf1a43943
+      size: 993532

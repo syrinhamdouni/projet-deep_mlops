@@ -54,13 +54,14 @@ stages:
       - src/models/model.py
       - src/models/train.py
       - src/utils/tracking.py
-    params:
-      - model
-      - training
     outs:
       - models/best.pt
     metrics:
       - models/metrics.json
+    params:
+      - data
+      - model
+      - training
   train_densenet:
     cmd: >-
       python -m src.models.train
@@ -81,6 +82,7 @@ stages:
       - src/utils/tracking.py
     params:
       - data
+      - model
       - training
     outs:
       - models/densenet121_best.pt
@@ -95,6 +97,8 @@ stages:
       - src/utils/tracking.py
     outs:
       - models/test_metrics.json
+    params:
+      - data.image_size
   evaluate_baseline:
     cmd: >-
       python -m src.models.evaluate

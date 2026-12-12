@@ -3,7 +3,7 @@ from io import BytesIO
 
 import pytest
 from backend.app.main import engine, health, monitoring_metrics, predict, prediction_monitor
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException, Response, UploadFile
 from PIL import Image
 from starlette.datastructures import Headers
 
@@ -15,9 +15,22 @@ def _image_bytes():
 
 
 def test_health_contract():
-    response = asyncio.run(health())
-    assert response.status in {"ok", "degraded"}
-    assert response.model_version
+    status = Response()
+    health_response = asyncio.run(health(status))
+    assert status.status_code == (200 if engine.loaded else 503)
+    assert health_response.status in {"ok", "degraded"}
+    assert health_response.model_version
+
+
+def test_health_returns_service_unavailable_without_model(monkeypatch):
+    monkeypatch.setattr(engine, "session", None)
+    status = Response()
+
+    health_response = asyncio.run(health(status))
+
+    assert status.status_code == 503
+    assert health_response.status == "degraded"
+    assert health_response.model_loaded is False
 
 
 def test_accepts_image_with_generic_content_type(monkeypatch):
