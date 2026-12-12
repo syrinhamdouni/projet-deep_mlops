@@ -238,8 +238,23 @@ jobs:
 
             $previousModelsPath = $previousModelsPath.Trim()
 
+            if ($previousModelsPath -match '^/run/desktop/mnt/host/(?<drive>[a-z])/(?<rest>.*)$') {
+              $drive = $Matches.drive.ToUpper()
+              $rest = $Matches.rest -replace '/', '\'
+              $previousModelsPath = "${drive}:\$rest"
+            }
+
             if (-not (Test-Path -LiteralPath $previousModelsPath -PathType Container)) {
-              throw "Previous release model directory is unavailable; refusing deployment without a valid rollback target."
+              if ($previousImage -match ':(?<version>[0-9a-f]{40})$') {
+                $versionedModelsPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $Matches.version
+                if (Test-Path -LiteralPath $versionedModelsPath -PathType Container) {
+                  Write-Host "Docker mount path is unavailable; using versioned rollback models at $versionedModelsPath."
+                  $previousModelsPath = $versionedModelsPath
+                }
+              }
+              if (-not (Test-Path -LiteralPath $previousModelsPath -PathType Container)) {
+                throw "Previous release model directory is unavailable at '$previousModelsPath'; refusing deployment without a valid rollback target."
+              }
             }
 
             foreach ($requiredModelFile in @("model.onnx", "model.json", "model.onnx.data")) {
@@ -494,8 +509,24 @@ jobs:
 
             $previousModelsPath = $previousModelsPath.Trim()
 
+            if ($previousModelsPath -match '^/run/desktop/mnt/host/(?<drive>[a-z])/(?<rest>.*)$') {
+              $drive = $Matches.drive.ToUpper()
+              $rest = $Matches.rest -replace '/', '\'
+              $previousModelsPath = "${drive}:\$rest"
+            }
+
             if (-not (Test-Path -LiteralPath $previousModelsPath -PathType Container)) {
-              throw "Previous release model directory is unavailable; refusing deployment without a valid rollback target."
+              if ($previousImage -match ':(?<version>[0-9a-f]{40})$') {
+                $versionedModelsPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $Matches.version
+                if (Test-Path -LiteralPath $versionedModelsPath -PathType Container) {
+                  Write-Host "Docker mount path is unavailable; using versioned rollback models at $versionedModelsPath."
+                  $previousModelsPath = $versionedModelsPath
+                }
+              }
+
+              if (-not (Test-Path -LiteralPath $previousModelsPath -PathType Container)) {
+                throw "Previous release model directory is unavailable at '$previousModelsPath'; refusing deployment without a valid rollback target."
+              }
             }
 
             foreach ($requiredModelFile in @("model.onnx", "model.json", "model.onnx.data")) {
