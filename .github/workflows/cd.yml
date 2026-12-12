@@ -148,15 +148,11 @@ jobs:
           $healthUrl = "http://127.0.0.1:8001/health"
 
           function Test-StagingHealthy {
-            docker exec farmpulse-staging python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5); raise SystemExit(0 if r.status == 200 else 1)"
-            if ($LASTEXITCODE -eq 0) {
-              return $true
-            }
-
             & curl.exe --noproxy "*" --fail --silent --show-error `
               --connect-timeout 5 --max-time 15 `
-              --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
-            return $LASTEXITCODE -eq 0
+              --output NUL $healthUrl
+            $curlExitCode = $LASTEXITCODE
+            return ($curlExitCode -eq 0)
           }
 
           function Show-StagingDiagnostics {
@@ -429,6 +425,7 @@ jobs:
             throw "Staging deployment failed; previous image restored successfully."
           }
 
+          $global:LASTEXITCODE = 0
           Write-Host "Staging deployment and health check successful."
 
   deploy-production:
@@ -758,5 +755,5 @@ jobs:
 
             throw "Production deployment failed; previous image restored successfully."
           }
-
+          $global:LASTEXITCODE = 0
           Write-Host "Production deployment and health check successful."
