@@ -269,6 +269,55 @@ jobs:
             throw "Staging image pull failed"
           }
 
+          function Stop-DeploymentContainer {
+            param([string]$ContainerName)
+
+            docker stop --timeout 30 $ContainerName
+            if ($LASTEXITCODE -eq 0) {
+              return
+            }
+
+            $containerState = docker inspect $ContainerName --format '{{.State.Status}}'
+            if ($LASTEXITCODE -ne 0) {
+              throw "Docker stop failed and the state of $ContainerName could not be inspected."
+            }
+
+            $containerState = $containerState.Trim()
+            if ($containerState -eq 'exited') {
+              Write-Host "Docker stop returned an error, but $ContainerName is exited; continuing."
+              return
+            }
+
+            if ($containerState -ne 'running') {
+              throw "$ContainerName is in unexpected state '$containerState'; refusing deployment."
+            }
+
+            Write-Host "Graceful stop failed while $ContainerName is still running; trying docker kill."
+            docker kill $ContainerName
+            $killExitCode = $LASTEXITCODE
+
+            for ($i = 0; $i -lt 15; $i++) {
+              $containerState = docker inspect $ContainerName --format '{{.State.Status}}'
+              if ($LASTEXITCODE -ne 0) {
+                throw "Could not verify that $ContainerName stopped after docker kill."
+              }
+
+              $containerState = $containerState.Trim()
+              if ($containerState -eq 'exited') {
+                Write-Host "$ContainerName stopped after the forced-stop attempt."
+                return
+              }
+
+              if ($containerState -ne 'running') {
+                throw "$ContainerName is in unexpected state '$containerState' after docker kill."
+              }
+
+              Start-Sleep -Seconds 2
+            }
+
+            throw "Could not stop $ContainerName; Docker still reports it as running (docker kill exit code $killExitCode)."
+          }
+
           if ($stagingContainer) {
             $previousContainerState = docker inspect farmpulse-staging --format '{{.State.Status}}'
             if ($LASTEXITCODE -ne 0) {
@@ -276,10 +325,7 @@ jobs:
             }
 
             if ($previousContainerState -eq 'running') {
-              docker stop --time 30 farmpulse-staging
-              if ($LASTEXITCODE -ne 0) {
-                throw "Could not stop previous Staging container cleanly."
-              }
+              Stop-DeploymentContainer -ContainerName "farmpulse-staging"
             }
 
             $staleContainerName = "farmpulse-staging-stale-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
@@ -541,6 +587,55 @@ jobs:
             throw "Production image pull failed"
           }
 
+          function Stop-DeploymentContainer {
+            param([string]$ContainerName)
+
+            docker stop --timeout 30 $ContainerName
+            if ($LASTEXITCODE -eq 0) {
+              return
+            }
+
+            $containerState = docker inspect $ContainerName --format '{{.State.Status}}'
+            if ($LASTEXITCODE -ne 0) {
+              throw "Docker stop failed and the state of $ContainerName could not be inspected."
+            }
+
+            $containerState = $containerState.Trim()
+            if ($containerState -eq 'exited') {
+              Write-Host "Docker stop returned an error, but $ContainerName is exited; continuing."
+              return
+            }
+
+            if ($containerState -ne 'running') {
+              throw "$ContainerName is in unexpected state '$containerState'; refusing deployment."
+            }
+
+            Write-Host "Graceful stop failed while $ContainerName is still running; trying docker kill."
+            docker kill $ContainerName
+            $killExitCode = $LASTEXITCODE
+
+            for ($i = 0; $i -lt 15; $i++) {
+              $containerState = docker inspect $ContainerName --format '{{.State.Status}}'
+              if ($LASTEXITCODE -ne 0) {
+                throw "Could not verify that $ContainerName stopped after docker kill."
+              }
+
+              $containerState = $containerState.Trim()
+              if ($containerState -eq 'exited') {
+                Write-Host "$ContainerName stopped after the forced-stop attempt."
+                return
+              }
+
+              if ($containerState -ne 'running') {
+                throw "$ContainerName is in unexpected state '$containerState' after docker kill."
+              }
+
+              Start-Sleep -Seconds 2
+            }
+
+            throw "Could not stop $ContainerName; Docker still reports it as running (docker kill exit code $killExitCode)."
+          }
+
           if ($productionContainer) {
             $previousContainerState = docker inspect farmpulse-production --format '{{.State.Status}}'
             if ($LASTEXITCODE -ne 0) {
@@ -548,10 +643,7 @@ jobs:
             }
 
             if ($previousContainerState -eq 'running') {
-              docker stop --time 30 farmpulse-production
-              if ($LASTEXITCODE -ne 0) {
-                throw "Could not stop previous Production container cleanly."
-              }
+              Stop-DeploymentContainer -ContainerName "farmpulse-production"
             }
 
             $staleContainerName = "farmpulse-production-stale-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
