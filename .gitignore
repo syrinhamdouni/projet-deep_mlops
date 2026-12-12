@@ -36,3 +36,7 @@ Thumbs.db
 # Monitoring database
 backend/monitoring.db
 backend/monitoring.db-*
+deploy-models/
+dvc_remote_test/
+*.backup
+*.bak
