@@ -355,8 +355,8 @@ jobs:
 
             $rollbackHealthy = $false
 
-            for ($i = 0; $i -lt 60; $i++) {
-              Write-Host "Rollback health check attempt $($i + 1)/60: $healthUrl"
+            for ($i = 0; $i -lt 120; $i++) {
+              Write-Host "Rollback health check attempt $($i + 1)/120: $healthUrl"
 
               if (Test-StagingHealthy) {
                 $rollbackHealthy = $true
@@ -376,8 +376,8 @@ jobs:
 
           $healthy = $false
 
-          for ($i = 0; $i -lt 30; $i++) {
-            Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+          for ($i = 0; $i -lt 120; $i++) {
+            Write-Host "Health check attempt $($i + 1)/120: $healthUrl"
 
             if (Test-StagingHealthy) {
               $healthy = $true
@@ -406,8 +406,8 @@ jobs:
 
             $rollbackHealthy = $false
 
-            for ($i = 0; $i -lt 60; $i++) {
-              Write-Host "Rollback health check attempt $($i + 1)/60: $healthUrl"
+            for ($i = 0; $i -lt 120; $i++) {
+              Write-Host "Rollback health check attempt $($i + 1)/120: $healthUrl"
 
               if (Test-StagingHealthy) {
                 $rollbackHealthy = $true
@@ -687,8 +687,8 @@ jobs:
 
             $rollbackHealthy = $false
 
-            for ($i = 0; $i -lt 30; $i++) {
-              Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+            for ($i = 0; $i -lt 120; $i++) {
+              Write-Host "Health check attempt $($i + 1)/120: $healthUrl"
 
               if (Test-ProductionHealthy) {
                 $rollbackHealthy = $true
@@ -707,8 +707,8 @@ jobs:
 
           $healthy = $false
 
-          for ($i = 0; $i -lt 30; $i++) {
-            Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+          for ($i = 0; $i -lt 120; $i++) {
+            Write-Host "Health check attempt $($i + 1)/120: $healthUrl"
 
             if (Test-ProductionHealthy) {
               $healthy = $true
@@ -736,8 +736,8 @@ jobs:
 
             $rollbackHealthy = $false
 
-            for ($i = 0; $i -lt 30; $i++) {
-              Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
+            for ($i = 0; $i -lt 120; $i++) {
+              Write-Host "Health check attempt $($i + 1)/120: $healthUrl"
 
               if (Test-ProductionHealthy) {
                 $rollbackHealthy = $true
