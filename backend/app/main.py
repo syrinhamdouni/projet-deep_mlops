@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 from PIL import Image, ImageStat
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from google.auth.exceptions import GoogleAuthError, TransportError
 from google.auth.transport.requests import Request as GoogleAuthRequest
@@ -80,7 +80,9 @@ async def require_firebase_user(
 
 
 @app.get("/health", response_model=HealthResponse)
-async def health() -> HealthResponse:
+async def health(response: Response) -> HealthResponse:
+    if not engine.loaded:
+        response.status_code = 503
     return HealthResponse(
         status="ok" if engine.loaded else "degraded",
         model_loaded=engine.loaded,

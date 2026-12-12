@@ -1,3 +1,4 @@
+
 name: CD - Docker Staging and Production
 
 on:
@@ -68,6 +69,7 @@ jobs:
       OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
       MLFLOW_TRACING_ENABLED: "false"
       MLFLOW_EXPERIMENT_NAME: FarmPulse-API-Tracing
+
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,39 +80,62 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:DVC_REMOTE_URL)) {
             throw "DVC_REMOTE_URL is required to deploy the versioned Staging model."
           }
+
           if (-not (Test-Path $env:FARMPULSE_PYTHON)) {
             throw "Runner Python not found: $env:FARMPULSE_PYTHON"
           }
+
           $dvcVersion = & $env:FARMPULSE_PYTHON -c "import dvc; print(dvc.__version__)"
+
           if ($LASTEXITCODE -ne 0 -or $dvcVersion.Trim() -ne "3.67.1") {
             throw "Runner Python must have DVC 3.67.1 installed."
           }
+
           & $env:FARMPULSE_PYTHON -m dvc remote modify storage url $env:DVC_REMOTE_URL --local
-          if ($LASTEXITCODE -ne 0) { throw "Could not configure the DVC remote URL." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not configure the DVC remote URL."
+          }
+
           & $env:FARMPULSE_PYTHON -m dvc remote modify storage auth basic --local
-          if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC basic authentication." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not configure DVC basic authentication."
+          }
+
           if ($env:DVC_REMOTE_USERNAME) {
             & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local user $env:DVC_REMOTE_USERNAME
-            if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote username." }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not configure DVC remote username."
+            }
           }
+
           if ($env:DVC_REMOTE_PASSWORD) {
             & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local password $env:DVC_REMOTE_PASSWORD
-            if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote password." }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not configure DVC remote password."
+            }
           }
-          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/best.pt models/model.onnx models/model.onnx.data.dvc
-          if ($LASTEXITCODE -ne 0) { throw "Could not restore the versioned model artifacts from DVC." }
+
+          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/best.pt models/model.onnx models/model.onnx.data
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not restore the versioned model artifacts from DVC."
+          }
+
           $modelSource = Join-Path $env:GITHUB_WORKSPACE "models"
+
           foreach ($requiredModelFile in @("model.onnx", "model.json", "best.pt", "model.onnx.data")) {
             if (-not (Test-Path (Join-Path $modelSource $requiredModelFile))) {
               throw "Required model artifact is missing: $requiredModelFile"
             }
           }
+
           $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:GITHUB_SHA
           New-Item -ItemType Directory -Force -Path $modelVersionPath | Out-Null
+
           Copy-Item (Join-Path $modelSource "model.onnx") $modelVersionPath -Force
           Copy-Item (Join-Path $modelSource "model.json") $modelVersionPath -Force
           Copy-Item (Join-Path $modelSource "best.pt") $modelVersionPath -Force
           Copy-Item (Join-Path $modelSource "model.onnx.data") $modelVersionPath -Force
+
           $composeModelsPath = $modelVersionPath.Replace('\', '/')
           Add-Content -Path $env:GITHUB_ENV -Value "FARMPULSE_MODELS_PATH=$composeModelsPath"
 
@@ -121,6 +146,18 @@ jobs:
           $previousModelsPath = $null
           $stagingContainer = docker container ls -aq --filter "name=^/farmpulse-staging$"
           $healthUrl = "http://127.0.0.1:8001/health"
+
+          function Test-StagingHealthy {
+            docker exec farmpulse-staging python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5); raise SystemExit(0 if r.status == 200 else 1)"
+            if ($LASTEXITCODE -eq 0) {
+              return $true
+            }
+
+            & curl.exe --noproxy "*" --fail --silent --show-error `
+              --connect-timeout 5 --max-time 15 `
+              --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
+            return $LASTEXITCODE -eq 0
+          }
 
           function Show-StagingDiagnostics {
             param([string]$Label)
@@ -133,26 +170,46 @@ jobs:
 
             Write-Host "`n--- CONTAINER STATE ---"
             docker inspect farmpulse-staging --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} RestartCount={{.RestartCount}} StartedAt={{.State.StartedAt}} FinishedAt={{.State.FinishedAt}} Error={{.State.Error}}'
+
             if ($LASTEXITCODE -ne 0) {
               Write-Host "Could not inspect farmpulse-staging."
             }
 
             Write-Host "`n--- INTERNAL API HEALTH ---"
             docker exec farmpulse-staging python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5); print('INTERNAL HTTP', r.status); print(r.read().decode())"
+
             if ($LASTEXITCODE -ne 0) {
               Write-Host "Internal API check failed."
             }
 
             Write-Host "`n--- HOST API HEALTH ---"
-            & curl.exe --noproxy "*" -i --max-time 10 $healthUrl
+            & curl.exe --noproxy "*" -i --max-time 30 $healthUrl
+
             if ($LASTEXITCODE -ne 0) {
               Write-Host "Host API check failed."
             }
 
             Write-Host "`n--- CONTAINER LOGS (timestamps, last 150 lines) ---"
-            docker logs --timestamps --tail 150 farmpulse-staging 2>&1
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "Could not read container logs."
+
+            $oldErrorActionPreference = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+
+            try {
+              $logOutput = docker logs --timestamps --tail 150 farmpulse-staging 2>&1
+
+              foreach ($line in $logOutput) {
+                Write-Host "$line"
+              }
+
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "Docker logs returned a non-zero exit code."
+              }
+            }
+            catch {
+              Write-Host "Could not read container logs: $($_.Exception.Message)"
+            }
+            finally {
+              $ErrorActionPreference = $oldErrorActionPreference
             }
 
             Write-Host "========== END STAGING DIAGNOSTICS =========="
@@ -160,13 +217,20 @@ jobs:
 
           if ($stagingContainer) {
             $previousImage = docker inspect farmpulse-staging --format '{{.Config.Image}}'
-            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging container" }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not inspect previous Staging container"
+            }
 
             $inspectOutput = docker inspect farmpulse-staging
-            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging mounts." }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not inspect previous Staging mounts."
+            }
 
             $containerInfo = ConvertFrom-Json -InputObject ($inspectOutput -join "`n")
-            $previousModelsPath = ($containerInfo[0].Mounts | Where-Object { $_.Destination -eq "/app/models" } | Select-Object -First 1).Source
+
+            $previousModelsPath = ($containerInfo[0].Mounts |
+              Where-Object { $_.Destination -eq "/app/models" } |
+              Select-Object -First 1).Source
 
             if ([string]::IsNullOrWhiteSpace($previousModelsPath)) {
               throw "Could not determine the previous Staging model path for rollback."
@@ -178,7 +242,7 @@ jobs:
               throw "Previous release model directory is unavailable; refusing deployment without a valid rollback target."
             }
 
-            foreach ($requiredModelFile in @("model.onnx", "model.json")) {
+            foreach ($requiredModelFile in @("model.onnx", "model.json", "model.onnx.data")) {
               if (-not (Test-Path -LiteralPath (Join-Path $previousModelsPath $requiredModelFile) -PathType Leaf)) {
                 throw "Previous release model artifact is missing: $requiredModelFile"
               }
@@ -186,25 +250,35 @@ jobs:
           }
 
           docker compose -p farmpulse-staging -f $compose pull
-          if ($LASTEXITCODE -ne 0) { throw "Staging image pull failed" }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Staging image pull failed"
+          }
 
           if ($stagingContainer) {
             $previousContainerState = docker inspect farmpulse-staging --format '{{.State.Status}}'
-            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Staging container." }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not inspect previous Staging container."
+            }
 
             if ($previousContainerState -eq 'running') {
               docker stop --time 30 farmpulse-staging
-              if ($LASTEXITCODE -ne 0) { throw "Could not stop previous Staging container cleanly." }
+              if ($LASTEXITCODE -ne 0) {
+                throw "Could not stop previous Staging container cleanly."
+              }
             }
 
             $staleContainerName = "farmpulse-staging-stale-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+
             docker rename farmpulse-staging $staleContainerName
-            if ($LASTEXITCODE -ne 0) { throw "Could not preserve previous Staging container as $staleContainerName" }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not preserve previous Staging container as $staleContainerName"
+            }
 
             Write-Host "Previous Staging container preserved as $staleContainerName."
           }
 
           docker compose -p farmpulse-staging -f $compose up -d
+
           if ($LASTEXITCODE -ne 0) {
             Show-StagingDiagnostics -Label "New deployment startup failed"
 
@@ -216,19 +290,22 @@ jobs:
             $env:FARMPULSE_MODELS_PATH = $previousModelsPath
 
             docker compose -p farmpulse-staging -f $compose up -d
+
             if ($LASTEXITCODE -ne 0) {
               Show-StagingDiagnostics -Label "Rollback startup command failed"
               throw "Staging startup failed and rollback deployment failed."
             }
 
             $rollbackHealthy = $false
-            for ($i = 0; $i -lt 30; $i++) {
-              Write-Host "Rollback health check attempt $($i + 1)/30: $healthUrl"
-              & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
-              if ($LASTEXITCODE -eq 0) {
+
+            for ($i = 0; $i -lt 60; $i++) {
+              Write-Host "Rollback health check attempt $($i + 1)/60: $healthUrl"
+
+              if (Test-StagingHealthy) {
                 $rollbackHealthy = $true
                 break
               }
+
               Start-Sleep -Seconds 5
             }
 
@@ -241,13 +318,15 @@ jobs:
           }
 
           $healthy = $false
+
           for ($i = 0; $i -lt 30; $i++) {
             Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
-            & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
-            if ($LASTEXITCODE -eq 0) {
+
+            if (Test-StagingHealthy) {
               $healthy = $true
               break
             }
+
             Start-Sleep -Seconds 5
           }
 
@@ -262,19 +341,22 @@ jobs:
             $env:FARMPULSE_MODELS_PATH = $previousModelsPath
 
             docker compose -p farmpulse-staging -f $compose up -d
+
             if ($LASTEXITCODE -ne 0) {
               Show-StagingDiagnostics -Label "Rollback deployment command failed"
               throw 'Rollback deployment failed.'
             }
 
             $rollbackHealthy = $false
-            for ($i = 0; $i -lt 30; $i++) {
-              Write-Host "Rollback health check attempt $($i + 1)/30: $healthUrl"
-              & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
-              if ($LASTEXITCODE -eq 0) {
+
+            for ($i = 0; $i -lt 60; $i++) {
+              Write-Host "Rollback health check attempt $($i + 1)/60: $healthUrl"
+
+              if (Test-StagingHealthy) {
                 $rollbackHealthy = $true
                 break
               }
+
               Start-Sleep -Seconds 5
             }
 
@@ -311,6 +393,7 @@ jobs:
       GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
       PROMETHEUS_PORT: "9091"
       GRAFANA_PORT: "3002"
+
     steps:
       - uses: actions/checkout@v4
         with:
@@ -321,39 +404,62 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:DVC_REMOTE_URL)) {
             throw "DVC_REMOTE_URL is required to deploy the versioned Production model."
           }
+
           if (-not (Test-Path $env:FARMPULSE_PYTHON)) {
             throw "Runner Python not found: $env:FARMPULSE_PYTHON"
           }
+
           $dvcVersion = & $env:FARMPULSE_PYTHON -c "import dvc; print(dvc.__version__)"
+
           if ($LASTEXITCODE -ne 0 -or $dvcVersion.Trim() -ne "3.67.1") {
             throw "Runner Python must have DVC 3.67.1 installed."
           }
+
           & $env:FARMPULSE_PYTHON -m dvc remote modify storage url $env:DVC_REMOTE_URL --local
-          if ($LASTEXITCODE -ne 0) { throw "Could not configure the DVC remote URL." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not configure the DVC remote URL."
+          }
+
           & $env:FARMPULSE_PYTHON -m dvc remote modify storage auth basic --local
-          if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC basic authentication." }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not configure DVC basic authentication."
+          }
+
           if ($env:DVC_REMOTE_USERNAME) {
             & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local user $env:DVC_REMOTE_USERNAME
-            if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote username." }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not configure DVC remote username."
+            }
           }
+
           if ($env:DVC_REMOTE_PASSWORD) {
             & $env:FARMPULSE_PYTHON -m dvc remote modify storage --local password $env:DVC_REMOTE_PASSWORD
-            if ($LASTEXITCODE -ne 0) { throw "Could not configure DVC remote password." }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not configure DVC remote password."
+            }
           }
-          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/best.pt models/model.onnx models/model.onnx.data.dvc
-          if ($LASTEXITCODE -ne 0) { throw "Could not restore the versioned model artifacts from DVC." }
+
+          & $env:FARMPULSE_PYTHON -m dvc pull -r storage models/best.pt models/model.onnx models/model.onnx.data
+          if ($LASTEXITCODE -ne 0) {
+            throw "Could not restore the versioned model artifacts from DVC."
+          }
+
           $modelSource = Join-Path $env:GITHUB_WORKSPACE "models"
+
           foreach ($requiredModelFile in @("model.onnx", "model.json", "best.pt", "model.onnx.data")) {
             if (-not (Test-Path (Join-Path $modelSource $requiredModelFile))) {
               throw "Required model artifact is missing: $requiredModelFile"
             }
           }
+
           $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:GITHUB_SHA
           New-Item -ItemType Directory -Force -Path $modelVersionPath | Out-Null
+
           Copy-Item (Join-Path $modelSource "model.onnx") $modelVersionPath -Force
           Copy-Item (Join-Path $modelSource "model.json") $modelVersionPath -Force
           Copy-Item (Join-Path $modelSource "best.pt") $modelVersionPath -Force
           Copy-Item (Join-Path $modelSource "model.onnx.data") $modelVersionPath -Force
+
           $composeModelsPath = $modelVersionPath.Replace('\', '/')
           Add-Content -Path $env:GITHUB_ENV -Value "FARMPULSE_MODELS_PATH=$composeModelsPath"
 
@@ -364,21 +470,35 @@ jobs:
           $previousImage = $null
           $previousModelsPath = $null
           $productionContainer = docker container ls -aq --filter "name=^/farmpulse-production$"
+
           if ($productionContainer) {
             $previousImage = docker inspect farmpulse-production --format '{{.Config.Image}}'
-            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Production container" }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not inspect previous Production container"
+            }
+
             $inspectOutput = docker inspect farmpulse-production
-            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Production mounts." }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not inspect previous Production mounts."
+            }
+
             $containerInfo = ConvertFrom-Json -InputObject ($inspectOutput -join "`n")
-            $previousModelsPath = ($containerInfo[0].Mounts | Where-Object { $_.Destination -eq "/app/models" } | Select-Object -First 1).Source
+
+            $previousModelsPath = ($containerInfo[0].Mounts |
+              Where-Object { $_.Destination -eq "/app/models" } |
+              Select-Object -First 1).Source
+
             if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($previousModelsPath)) {
               throw "Could not determine the previous Production model path for rollback."
             }
+
             $previousModelsPath = $previousModelsPath.Trim()
+
             if (-not (Test-Path -LiteralPath $previousModelsPath -PathType Container)) {
               throw "Previous release model directory is unavailable; refusing deployment without a valid rollback target."
             }
-            foreach ($requiredModelFile in @("model.onnx", "model.json")) {
+
+            foreach ($requiredModelFile in @("model.onnx", "model.json", "model.onnx.data")) {
               if (-not (Test-Path -LiteralPath (Join-Path $previousModelsPath $requiredModelFile) -PathType Leaf)) {
                 throw "Previous release model artifact is missing: $requiredModelFile"
               }
@@ -386,79 +506,133 @@ jobs:
           }
 
           docker compose -p farmpulse-production -f $compose -f $monitoringCompose pull
-          if ($LASTEXITCODE -ne 0) { throw "Production image pull failed" }
+          if ($LASTEXITCODE -ne 0) {
+            throw "Production image pull failed"
+          }
 
           if ($productionContainer) {
             $previousContainerState = docker inspect farmpulse-production --format '{{.State.Status}}'
-            if ($LASTEXITCODE -ne 0) { throw "Could not inspect previous Production container." }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not inspect previous Production container."
+            }
+
             if ($previousContainerState -eq 'running') {
               docker stop --time 30 farmpulse-production
-              if ($LASTEXITCODE -ne 0) { throw "Could not stop previous Production container cleanly." }
+              if ($LASTEXITCODE -ne 0) {
+                throw "Could not stop previous Production container cleanly."
+              }
             }
+
             $staleContainerName = "farmpulse-production-stale-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+
             docker rename farmpulse-production $staleContainerName
-            if ($LASTEXITCODE -ne 0) { throw "Could not preserve previous Production container as $staleContainerName" }
+            if ($LASTEXITCODE -ne 0) {
+              throw "Could not preserve previous Production container as $staleContainerName"
+            }
+
             Write-Host "Previous Production container preserved as $staleContainerName."
           }
 
           $healthUrl = "http://127.0.0.1:8002/health"
+
+          function Test-ProductionHealthy {
+            docker exec farmpulse-production python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5); raise SystemExit(0 if r.status == 200 else 1)"
+            if ($LASTEXITCODE -eq 0) {
+              return $true
+            }
+
+            & curl.exe --noproxy "*" --fail --silent --show-error `
+              --connect-timeout 5 --max-time 15 `
+              --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
+            return $LASTEXITCODE -eq 0
+          }
+
           docker compose -p farmpulse-production -f $compose -f $monitoringCompose up -d
+
           if ($LASTEXITCODE -ne 0) {
             docker compose -p farmpulse-production -f $compose -f $monitoringCompose logs --tail 100
-            if (-not $previousImage) { throw "Production deployment failed; no previous image is available for rollback." }
+
+            if (-not $previousImage) {
+              throw "Production deployment failed; no previous image is available for rollback."
+            }
+
             $env:FARMPULSE_IMAGE = $previousImage
             $env:FARMPULSE_MODELS_PATH = $previousModelsPath
+
             docker compose -p farmpulse-production -f $compose -f $monitoringCompose up -d
-            if ($LASTEXITCODE -ne 0) { throw "Production startup failed and rollback deployment failed." }
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "Production startup failed and rollback deployment failed."
+            }
+
             $rollbackHealthy = $false
+
             for ($i = 0; $i -lt 30; $i++) {
               Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
-              & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
-              if ($LASTEXITCODE -eq 0) {
+
+              if (Test-ProductionHealthy) {
                 $rollbackHealthy = $true
                 break
               }
+
               Start-Sleep -Seconds 5
             }
-            if (-not $rollbackHealthy) { throw "Production startup failed and previous image did not become healthy." }
+
+            if (-not $rollbackHealthy) {
+              throw "Production startup failed and previous image did not become healthy."
+            }
+
             throw "Production startup failed; previous image restored."
           }
 
           $healthy = $false
+
           for ($i = 0; $i -lt 30; $i++) {
             Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
-            & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
-            if ($LASTEXITCODE -eq 0) {
+
+            if (Test-ProductionHealthy) {
               $healthy = $true
               break
             }
+
             Start-Sleep -Seconds 5
           }
 
           if (-not $healthy) {
             docker compose -p farmpulse-production -f $compose -f $monitoringCompose logs --tail 100
+
             if (-not $previousImage) {
               throw "Production health check failed; no previous image available for rollback."
             }
+
             $env:FARMPULSE_IMAGE = $previousImage
             $env:FARMPULSE_MODELS_PATH = $previousModelsPath
+
             docker compose -p farmpulse-production -f $compose -f $monitoringCompose up -d
-            if ($LASTEXITCODE -ne 0) { throw 'Rollback deployment failed.' }
+
+            if ($LASTEXITCODE -ne 0) {
+              throw 'Rollback deployment failed.'
+            }
+
             $rollbackHealthy = $false
+
             for ($i = 0; $i -lt 30; $i++) {
               Write-Host "Health check attempt $($i + 1)/30: $healthUrl"
-              & curl.exe --noproxy "*" --fail --silent --show-error --connect-timeout 2 --max-time 5 --output NUL --write-out "HTTP %{http_code}`n" $healthUrl
-              if ($LASTEXITCODE -eq 0) {
+
+              if (Test-ProductionHealthy) {
                 $rollbackHealthy = $true
                 break
               }
+
               Start-Sleep -Seconds 5
             }
+
             if (-not $rollbackHealthy) {
               docker compose -p farmpulse-production -f $compose -f $monitoringCompose logs --tail 100 api
               docker inspect farmpulse-production --format '{{.State.Status}} {{.State.ExitCode}}'
               throw 'Rollback failed: previous image did not become healthy.'
             }
+
             throw "Production deployment failed; previous image restored successfully."
           }
 
