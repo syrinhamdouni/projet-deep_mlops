@@ -10,7 +10,7 @@ on:
       execute_training:
         description: Execute DVC retraining
         required: true
-        default: "false"
+        default: false
         type: boolean
       epochs:
         description: Number of training epochs for CT
