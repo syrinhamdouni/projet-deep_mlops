@@ -1,8 +1,10 @@
+
 name: CT - Continuous Retraining
 
 on:
   schedule:
     - cron: "0 6 * * 1"
+
   workflow_dispatch:
     inputs:
       execute_training:
@@ -10,6 +12,12 @@ on:
         required: true
         default: "false"
         type: boolean
+      epochs:
+        description: Number of training epochs for CT
+        required: false
+        default: "1"
+        type: string
+
   push:
     branches: [main]
     paths:
@@ -20,8 +28,7 @@ on:
       - "src/models/**"
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 concurrency:
   group: farmpulse-continuous-training
@@ -31,6 +38,7 @@ jobs:
   continuous-training:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+
     steps:
       - uses: actions/checkout@v4
 
@@ -55,14 +63,18 @@ jobs:
             echo "DVC_REMOTE_URL is required for Continuous Training." >&2
             exit 1
           fi
+
           python -m dvc remote modify storage url "$DVC_REMOTE_URL" --local
           python -m dvc remote modify storage auth basic --local
+
           if [ -n "$DVC_REMOTE_USERNAME" ]; then
             python -m dvc remote modify storage --local user "$DVC_REMOTE_USERNAME"
           fi
+
           if [ -n "$DVC_REMOTE_PASSWORD" ]; then
             python -m dvc remote modify storage --local password "$DVC_REMOTE_PASSWORD"
           fi
+
           python -m dvc pull -r storage data/raw data/processed models/best.pt models/model.onnx models/model.onnx.data
 
       - name: Retraining preflight
@@ -70,38 +82,57 @@ jobs:
 
       - name: Execute DVC training
         if: ${{ github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.execute_training == true) }}
+        env:
+          CT_EPOCHS: ${{ github.event_name == 'workflow_dispatch' && inputs.epochs || '1' }}
         run: |
+          if ! [[ "$CT_EPOCHS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "CT epochs must be a positive integer." >&2
+            exit 1
+          fi
+
+          cp params.yaml "$RUNNER_TEMP/params.yaml.original"
+
+          restore_params() {
+            cp "$RUNNER_TEMP/params.yaml.original" params.yaml
+          }
+
+          trap restore_params EXIT
+
+          sed -i "s/^  epochs: .*/  epochs: $CT_EPOCHS/" params.yaml
+
+          echo "Running CT with $CT_EPOCHS epoch(s)."
+
           python -m dvc repro evaluate export
+
           python -m dvc push -r storage
 
-      - name: Commit updated DVC lock
-        if: ${{ github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.execute_training == true) }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add dvc.lock params.yaml
-          for file in models/*.json; do
-            if [ -f "$file" ]; then git add -- "$file"; fi
-          done
-          if ! git diff --cached --quiet; then
-            git diff --cached --stat
-            git commit -m "chore: update DVC retraining artifacts"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-            gh workflow run ci.yml --ref "$GITHUB_REF_NAME"
-          fi
+          restore_params
+          trap - EXIT
 
       - name: Record CT artifacts
         if: ${{ always() }}
         run: |
           mkdir -p ct-artifacts
-          if [ -f mlflow.db ]; then cp mlflow.db ct-artifacts/mlflow.db; fi
-          if [ -f dvc.lock ]; then cp dvc.lock ct-artifacts/dvc.lock; fi
+
+          if [ -f mlflow.db ]; then
+            cp mlflow.db ct-artifacts/
+          fi
+
+          if [ -f dvc.lock ]; then
+            cp dvc.lock ct-artifacts/
+          fi
+
+          if [ -f models/metrics.json ]; then
+            cp models/metrics.json ct-artifacts/
+          fi
+
+          if [ -f models/test_metrics.json ]; then
+            cp models/test_metrics.json ct-artifacts/
+          fi
 
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: farmpulse-ct-${{ github.sha }}
+          name: farmpulse-ct-${{ github.run_number }}
           path: ct-artifacts/
           if-no-files-found: warn
