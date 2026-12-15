@@ -38,13 +38,13 @@ groups:
           description: More than five prediction errors were recorded in five minutes.
 
       - alert: PredictionLatencyHigh
-        expr: farmpulse_prediction_latency_ms_mean_24h > 2000
+        expr: farmpulse_prediction_latency_ms_mean_24h > 2000 and farmpulse_prediction_count_24h >= 30
         for: 10m
         labels:
           severity: warning
         annotations:
           summary: Prediction latency is high
-          description: Mean prediction latency over 24 hours is above 2 seconds.
+          description: Mean prediction latency over 24 hours (at least 30 predictions) is above 2 seconds.
 
       - alert: PredictionConfidenceLow
         expr: farmpulse_prediction_confidence_mean_24h < 0.55 and farmpulse_prediction_count_24h >= 30

@@ -1,20 +1,58 @@
-﻿services:
+﻿# FarmPulse local / demo stack: API + Prometheus + Grafana.
+#   docker compose up -d --build
+# Prometheus and Grafana are defined once in docker-compose.monitoring.yml
+# (also used by the production CD deployment) and extended here.
+name: farmpulse
+
+services:
   api:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    image: farmpulse-api:latest
+    init: true
+    restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "${API_PORT:-8000}:8000"
     volumes:
+      # Relative path: works on any host. Needs model.onnx, model.onnx.data, model.json and best.pt (dvc pull).
       - ./models:/app/models:ro
-      - ./backend/monitoring.db:/app/backend/data/monitoring.db
+      - farmpulse-api-monitoring:/app/backend/data
     environment:
-      - GROQ_API_KEY=${GROQ_API_KEY:-}
-      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-farmpulse-45a83}
-      - OPENWEATHER_API_KEY=${OPENWEATHER_API_KEY:-}
-      - MLFLOW_TRACING_ENABLED=${MLFLOW_TRACING_ENABLED:-false}
-      - MLFLOW_TRACKING_URI=${MLFLOW_TRACKING_URI:-}
-      - MLFLOW_TRACKING_USERNAME=${MLFLOW_TRACKING_USERNAME:-}
-      - MLFLOW_TRACKING_PASSWORD=${MLFLOW_TRACKING_PASSWORD:-}
-      - MLFLOW_EXPERIMENT_NAME=${MLFLOW_EXPERIMENT_NAME:-FarmPulse-API-Tracing}
-      - FARMPULSE_MONITORING_DB=/app/backend/data/monitoring.db
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-farmpulse-45a83}
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+      MLFLOW_TRACING_ENABLED: ${MLFLOW_TRACING_ENABLED:-false}
+      MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI:-}
+      MLFLOW_TRACKING_USERNAME: ${MLFLOW_TRACKING_USERNAME:-}
+      MLFLOW_TRACKING_PASSWORD: ${MLFLOW_TRACKING_PASSWORD:-}
+      MLFLOW_EXPERIMENT_NAME: ${MLFLOW_EXPERIMENT_NAME:-FarmPulse-API-Tracing}
+      FARMPULSE_MONITORING_DB: /app/backend/data/monitoring.db
+    networks:
+      - farmpulse
+
+  prometheus:
+    extends:
+      file: docker-compose.monitoring.yml
+      service: prometheus
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - farmpulse
+
+  grafana:
+    extends:
+      file: docker-compose.monitoring.yml
+      service: grafana
+    networks:
+      - farmpulse
+
+networks:
+  farmpulse:
+    name: farmpulse-network
+
+volumes:
+  farmpulse-api-monitoring:
+  farmpulse-prometheus-data:
+  farmpulse-grafana-data:

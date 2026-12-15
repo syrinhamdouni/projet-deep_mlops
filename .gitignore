@@ -40,3 +40,8 @@ deploy-models/
 dvc_remote_test/
 *.backup
 *.bak
+# Prefect candidate models (training/export flows)
+models/candidates/
+
+# Logs of replaced containers kept by the CD workflow
+deploy-logs/
