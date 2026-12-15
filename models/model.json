@@ -34,5 +34,10 @@
     "Tomato__Tomato_YellowLeaf__Curl_Virus": 0.1556048219481779,
     "Tomato__Tomato_mosaic_virus": 0.018082305667174725,
     "Tomato_healthy": 0.0768324788693363
-  }
+  },
+  "checkpoint_sha256": "58fe34ef2c04483b0d965bcfba5e5ddd88f7d7f57b25078d8479e40624d04a17",
+  "onnx_sha256": "b457cf17056d2c5bdd7479ec732c287044e30b12c5dd4531d263cb3e5c8663ca",
+  "mlflow_run_id": "938ebc3d0b054ed48f7598d54e67d0ad",
+  "registered_model": "FarmPulse-efficientnet_b0",
+  "model_version": "1"
 }

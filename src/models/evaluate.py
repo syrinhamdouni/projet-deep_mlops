@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import tempfile
 from pathlib import Path
 
 import mlflow
@@ -13,7 +14,14 @@ from torch.utils.data import DataLoader
 
 from src.models.model import checkpoint_architecture, create_model_for_architecture
 from src.models.train import ManifestDataset
-from src.utils.tracking import dataset_version, mlflow_tracking_uri
+from src.utils.tracking import (
+    dataset_version,
+    log_classification_artifacts,
+    mlflow_tracking_uri,
+    run_tags,
+    set_architecture_experiment,
+    summary_metrics_from_report,
+)
 
 
 def evaluate(
@@ -38,8 +46,6 @@ def evaluate(
     )
     model.load_state_dict(payload["state_dict"])
     model.eval()
-    if split not in {"train", "val", "test"}:
-        raise ValueError("split must be train, val, or test")
     loader = DataLoader(
         ManifestDataset(processed_dir / f"{split}.csv", image_size, False),
         batch_size=batch_size,
@@ -63,10 +69,28 @@ def evaluate(
         output_name = f"{split}_metrics.json"
     output = output_dir / output_name
     output.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    summary = summary_metrics_from_report(metrics["classification_report"], split)
     mlflow.set_tracking_uri(
         mlflow_uri or mlflow_tracking_uri(checkpoint.resolve().parent.parent)
     )
-    with mlflow.start_run(run_name=f"{architecture}-{split}-evaluation"):
+    set_architecture_experiment(architecture)
+    training_run_id = _existing_run_id(payload.get("mlflow_run_id"))
+    artifacts_dir = Path(tempfile.mkdtemp(prefix=f"farmpulse-{architecture}-{split}-"))
+    if training_run_id:
+        # Attach the held-out evaluation to the run that produced the checkpoint,
+        # so training, evaluation and the registered model share one run.
+        with mlflow.start_run(run_id=training_run_id):
+            mlflow.log_metrics(summary)
+            mlflow.log_artifact(str(output), artifact_path="evaluation")
+            log_classification_artifacts(
+                metrics["classification_report"], metrics["confusion_matrix"],
+                classes, split, artifacts_dir,
+            )
+        return metrics
+    with mlflow.start_run(
+        run_name=f"{architecture}-{split}-evaluation",
+        tags=run_tags(architecture, environment="evaluation", split=split),
+    ):
         mlflow.log_params(
             {
                 "architecture": architecture,
@@ -74,10 +98,30 @@ def evaluate(
                 "split": split,
             }
         )
-        mlflow.log_metrics({key: value for key, value in metrics.items() if isinstance(value, float)})
+        mlflow.log_metrics(
+            {
+                **{key: value for key, value in metrics.items() if isinstance(value, float)},
+                **summary,
+            }
+        )
         mlflow.log_artifact(str(output))
         mlflow.log_artifact(str(checkpoint))
+        log_classification_artifacts(
+            metrics["classification_report"], metrics["confusion_matrix"],
+            classes, split, artifacts_dir,
+        )
     return metrics
+
+
+def _existing_run_id(run_id: str | None) -> str | None:
+    """Return ``run_id`` only if that run exists in the current tracking store."""
+    if not run_id:
+        return None
+    try:
+        mlflow.MlflowClient().get_run(run_id)
+    except Exception:
+        return None
+    return run_id
 
 
 def main() -> None:

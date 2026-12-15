@@ -15,9 +15,13 @@ from torch.utils.data import DataLoader
 from src.models.train import ManifestDataset, class_distribution, evaluate
 from src.models.model import BaselineCNN
 from src.utils.tracking import (
+    DATASET_NAME,
     dataset_version,
+    log_config_files,
     mlflow_tracking_uri,
     register_pytorch_model,
+    run_tags,
+    set_architecture_experiment,
 )
 
 
@@ -47,8 +51,13 @@ def train_baseline(
     model_dir.mkdir(parents=True, exist_ok=True)
     checkpoint_path = model_dir / "baseline.pt"
     metrics_path = model_dir / "baseline_metrics.json"
-    mlflow.set_tracking_uri(mlflow_tracking_uri(processed_dir.resolve().parent.parent))
-    with mlflow.start_run(run_name="baseline_cnn"):
+    project_root = processed_dir.resolve().parent.parent
+    mlflow.set_tracking_uri(mlflow_tracking_uri(project_root))
+    set_architecture_experiment("baseline_cnn")
+    with mlflow.start_run(
+        run_name="baseline_cnn-training",
+        tags=run_tags("baseline_cnn", training_status="running"),
+    ):
         data_version = dataset_version(processed_dir)
         mlflow.log_params(
             {
@@ -60,8 +69,13 @@ def train_baseline(
                 "optimizer": "Adam",
                 "loss_function": "CrossEntropyLoss",
                 "num_classes": len(classes),
+                "number_of_classes": len(classes),
                 "image_size": image_size,
                 "device": "cpu",
+                "model_name": "baseline_cnn",
+                "dataset_name": DATASET_NAME,
+                "dropout": 0.0,
+                "weight_decay": 0.0,
             }
         )
         training_started = time.perf_counter()
@@ -79,6 +93,9 @@ def train_baseline(
             mlflow.log_metric("train_loss", total_loss / sample_count, step=epoch)
         metrics = evaluate(model, val_loader, torch.device("cpu"))
         mlflow.log_metrics(metrics)
+        mlflow.log_metrics(
+            {"val_accuracy": metrics["accuracy"], "val_f1_weighted": metrics["f1_weighted"]}
+        )
         torch.save(
             {
                 "state_dict": model.state_dict(),
@@ -87,14 +104,26 @@ def train_baseline(
                 "image_size": image_size,
                 "training_class_distribution": train_distribution,
                 "validation_metrics": metrics,
+                "mlflow_run_id": mlflow.active_run().info.run_id,
             },
             checkpoint_path,
         )
         metrics_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
         mlflow.log_metric("training_time_seconds", time.perf_counter() - training_started)
-        mlflow.log_artifact(str(checkpoint_path))
-        mlflow.log_artifact(str(metrics_path))
-        register_pytorch_model(model.eval(), "baseline_cnn", data_version, image_size)
+        mlflow.log_artifact(str(checkpoint_path), artifact_path="checkpoint")
+        mlflow.log_artifact(str(metrics_path), artifact_path="training")
+        log_config_files(project_root)
+        registered = register_pytorch_model(
+            model.eval(), "baseline_cnn", data_version, image_size,
+            {"val_accuracy": metrics["accuracy"], "val_f1_weighted": metrics["f1_weighted"]},
+        )
+        mlflow.set_tags(
+            {
+                "training_status": "completed",
+                "registered_model": registered,
+                "model_version": registered.rsplit("/", 1)[-1],
+            }
+        )
     return metrics
 
 

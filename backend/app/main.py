@@ -87,7 +87,7 @@ async def health(response: Response) -> HealthResponse:
         status="ok" if engine.loaded else "degraded",
         model_loaded=engine.loaded,
         device="cpu",
-        model_version="onnx-1",
+        model_version=engine.model_version,
     )
 
 
@@ -96,7 +96,8 @@ async def metadata() -> dict:
     return {
         "architecture": engine.architecture,
         "classes": engine.classes,
-        "model_version": "onnx-1",
+        "model_version": engine.model_version,
+        "mlflow_run_id": engine.mlflow_run_id,
     }
 
 
@@ -253,7 +254,7 @@ async def predict(file: UploadFile = File(...)) -> PredictionResponse:
         name="prediction",
         span_type="CHAIN",
         attributes={
-            "model_version": "onnx-1",
+            "model_version": engine.model_version,
             "architecture": engine.architecture,
             "image_size": engine.image_size,
             "content_type": file.content_type or "unknown",
@@ -296,7 +297,7 @@ async def predict(file: UploadFile = File(...)) -> PredictionResponse:
                 "predicted_class": str(predictions[0]["label"]),
                 "confidence": float(predictions[0]["confidence"]),
                 "top_k": len(predictions),
-                "model_version": "onnx-1",
+                "model_version": engine.model_version,
             },
         ) as response_span:
             latency = (time.perf_counter() - started) * 1000
@@ -317,7 +318,7 @@ async def predict(file: UploadFile = File(...)) -> PredictionResponse:
                         "predicted_class": str(predictions[0]["label"]),
                         "confidence": float(predictions[0]["confidence"]),
                         "latency_ms": round(latency, 3),
-                        "model_version": "onnx-1",
+                        "model_version": engine.model_version,
                     }
                 )
             )
@@ -326,7 +327,7 @@ async def predict(file: UploadFile = File(...)) -> PredictionResponse:
                 confidence=float(predictions[0]["confidence"]),
                 top_predictions=predictions,
                 latency_ms=latency,
-                model_version="onnx-1",
+                model_version=engine.model_version,
                 gradcam_base64=gradcam_base64,
             )
             response_span.set_attribute("latency_ms", round(latency, 3))

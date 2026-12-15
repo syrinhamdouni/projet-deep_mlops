@@ -52,8 +52,12 @@ The dataset must be present in `data/raw`. If it is stored remotely, restore it
 first with `dvc pull`. The training command can be shortened for a smoke run:
 
 ```powershell
-python -m src.models.train --epochs 1 --max-images-per-class 20
+python -m src.models.train --epochs 1
 ```
+
+To try tracking without touching `mlflow.db`, pass a separate store, e.g.
+`--mlflow-uri sqlite:///C:/temp/mlflow-smoke.db`, together with a small
+`--processed-dir` and `--model-dir`.
 
 MLflow tracking uses the SQLite database `mlflow.db`. Start its UI from the
 repository root with:
@@ -267,14 +271,69 @@ running for scheduled executions.
 8. Export the selected checkpoint to `models/model.onnx`, then run tests and build
    the containers through GitHub Actions.
 
-Training runs log the architecture, hyperparameters, dataset fingerprint,
-training time, validation metrics, checkpoint, and metrics artifact to MLflow.
-They also register the trained PyTorch model as a new MLflow Model Registry
-version and assign it the `staging` alias. To promote a selected version:
+## MLflow tracking and Model Registry
+
+Each architecture has its own experiment and registered model:
+
+| Experiment | Registered model | Type |
+|---|---|---|
+| `FarmPulse-EfficientNet-B0` | `FarmPulse-efficientnet_b0` | deep_learning |
+| `FarmPulse-DenseNet121` | `FarmPulse-densenet121` | deep_learning |
+| `FarmPulse-Baseline-CNN` | `FarmPulse-baseline_cnn` | baseline |
+
+A training run (`src/models/train.py`, `src/models/baseline.py`) records:
+
+- **Parameters**: `model_name`, `architecture`, `epochs`, `batch_size`,
+  `learning_rate`, `optimizer`, `loss_function`, `dropout`, `image_size`,
+  `weight_decay`, `dataset_name`, `dataset_version`, `number_of_classes`,
+  `random_seed`, `device`, `pretrained`.
+- **Per-epoch metrics**: `train_loss`, `train_accuracy` (on augmented batches in
+  train mode), `val_loss`, `val_accuracy`, `val_f1_weighted`; then
+  `best_epoch`, `best_val_*` and `training_time_seconds`.
+- **Test metrics** (logged into the same run by `src/models/evaluate.py`):
+  `test_accuracy`, `test_precision`, `test_recall`, `test_f1_score` (macro
+  averages) and `test_weighted_precision`, `test_weighted_recall`,
+  `test_weighted_f1_score`. Validation and test metrics never share a name.
+- **Tags**: `project`, `task`, `framework`, `model_architecture`, `dataset`,
+  `environment`, `model_version`, `training_status` (`running` → `completed`
+  or `failed`), `export_format`, `experiment_type`.
+- **Artifacts**: `training/` (curves PNG, history JSON), `evaluation/`
+  (confusion matrix PNG/JSON, classification report JSON/TXT, metrics JSON),
+  `onnx/` (ONNX model, external `.data` file, metadata, logged by
+  `src/models/export_onnx.py`), `config/` (`params.yaml`, `dvc.yaml`,
+  `dvc.lock`, `classes.json`), `checkpoint/`, and the MLflow PyTorch **model**
+  with signature and input example.
+
+The run registers the model as a new version with the `staging` alias. The
+version's `training_run_id`, metric tags and description link it to its run.
+The ONNX metadata (`models/model.json`) stores the registered model, version and
+run id. The API reports them in `/health`, `/model/metadata` and `/predict`
+(`model_version = FarmPulse-efficientnet_b0/v1`).
+
+Promote a validated version:
 
 ```powershell
-python -m src.models.promote --architecture densenet121 --version 1 --stage Production
+python -m src.models.promote --architecture efficientnet_b0 --version 1 --stage Production
 ```
+
+Load a registered model:
+
+```python
+import mlflow
+mlflow.set_tracking_uri("sqlite:///mlflow.db")
+model = mlflow.pytorch.load_model("models:/FarmPulse-efficientnet_b0@production")
+```
+
+The 10-epoch trainings ran before these conventions existed. They are in the
+`Default` experiment, and their test evaluations are separate runs.
+`python -m src.models.backfill_mlflow` builds one consolidated run per
+experiment, tagged `backfilled=true`, `source_run_id` and `missing_metrics`.
+It only uses values that were really recorded: per-epoch history copied from the
+original run, test/validation reports from the evaluation JSON files (checked
+against the MLflow evaluation runs), and the checkpoint (SHA-256 checked
+against the training-run artifact). It neither retrains nor creates registry
+versions. `train_accuracy` and `val_loss` were not recorded for those runs.
+They need a new training.
 
 The test set is for final comparison only and should not be used to select
 hyperparameters. `notebooks/06_model_comparison.ipynb` displays the MLflow

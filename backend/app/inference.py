@@ -28,6 +28,8 @@ class InferenceEngine:
         self.image_size = 224
         self.architecture = "unavailable"
         self.training_class_distribution = None
+        self.model_version = "onnx-1"
+        self.mlflow_run_id: str | None = None
         if model_path.exists() and metadata_path.exists():
             import onnxruntime as ort
 
@@ -38,6 +40,12 @@ class InferenceEngine:
             self.training_class_distribution = metadata.get(
                 "training_class_distribution"
             )
+            # Registry lineage written by src.models.export_onnx (falls back to onnx-1).
+            if metadata.get("registered_model") and metadata.get("model_version"):
+                self.model_version = (
+                    f"{metadata['registered_model']}/v{metadata['model_version']}"
+                )
+            self.mlflow_run_id = metadata.get("mlflow_run_id")
             self.session = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
             self._load_gradcam_model()
 

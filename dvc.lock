@@ -1,7 +1,7 @@
 schema: '2.0'
 stages:
   prepare:
-    cmd: python -m src.data.prepare --raw-dir data/raw --output-dir
+    cmd: python -m src.data.prepare --raw-dir data/raw --output-dir 
       data/processed --validation-size 0.15 --test-size 0.15 --seed 42
     deps:
     - path: data/raw
@@ -29,8 +29,8 @@ stages:
       size: 3160679
       nfiles: 4
   train_baseline:
-    cmd: python -m src.models.baseline --processed-dir data/processed
-      --model-dir models --epochs 10 --batch-size 32 --learning-rate 0.0003
+    cmd: python -m src.models.baseline --processed-dir data/processed 
+      --model-dir models --epochs 10 --batch-size 32 --learning-rate 0.0003 
       --image-size 224
     deps:
     - path: data/processed
@@ -79,8 +79,8 @@ stages:
       md5: c1d7d4adb5b0827cc86a00dc1fcaca0c
       size: 76
   train:
-    cmd: python -m src.models.train --architecture efficientnet_b0 --image-size
-      224 --batch-size 32 --epochs 10 --learning-rate 0.0003 --weight-decay
+    cmd: python -m src.models.train --architecture efficientnet_b0 --image-size 
+      224 --batch-size 32 --epochs 10 --learning-rate 0.0003 --weight-decay 
       0.0001 --dropout 0.3 --pretrained true --num-workers 0 --seed 42
     deps:
     - path: data/processed
@@ -129,8 +129,8 @@ stages:
       md5: e3986411866df6aece7f49fe306a385b
       size: 76
   train_densenet:
-    cmd: python -m src.models.train --architecture densenet121 --image-size 224
-      --batch-size 32 --epochs 10 --learning-rate 0.0003 --weight-decay 0.0001
+    cmd: python -m src.models.train --architecture densenet121 --image-size 224 
+      --batch-size 32 --epochs 10 --learning-rate 0.0003 --weight-decay 0.0001 
       --dropout 0.3 --pretrained true --num-workers 0 --seed 42
     deps:
     - path: data/processed
@@ -207,7 +207,7 @@ stages:
       params.yaml:
         data.image_size: 224
   evaluate_baseline:
-    cmd: python -m src.models.evaluate --checkpoint models/baseline.pt --split
+    cmd: python -m src.models.evaluate --checkpoint models/baseline.pt --split 
       test --image-size 224
     deps:
     - path: data/processed
@@ -248,8 +248,8 @@ stages:
       size: 16381797
     - path: src/models/export_onnx.py
       hash: md5
-      md5: afc7ae39c8f08f8d95fc8bfd2de07197
-      size: 1837
+      md5: a718ee544af87c0a09533e594147af6b
+      size: 4312
     - path: src/models/model.py
       hash: md5
       md5: d632c311dbca3463d4b84c0d96b97459
@@ -259,8 +259,12 @@ stages:
       hash: md5
       md5: 87126ad1b33b6d48ac4980d0a32849e1
       size: 625059
+    - path: models/model.onnx.data
+      hash: md5
+      md5: 651c21fe4ac1e94a13b97f8746b13712
+      size: 16020480
   export_densenet:
-    cmd: python -m src.models.export_onnx --checkpoint
+    cmd: python -m src.models.export_onnx --checkpoint 
       models/densenet121_best.pt --output models/densenet121.onnx
     deps:
     - path: models/densenet121_best.pt
@@ -269,8 +273,8 @@ stages:
       size: 28479446
     - path: src/models/export_onnx.py
       hash: md5
-      md5: afc7ae39c8f08f8d95fc8bfd2de07197
-      size: 1837
+      md5: a718ee544af87c0a09533e594147af6b
+      size: 4312
     - path: src/models/model.py
       hash: md5
       md5: d632c311dbca3463d4b84c0d96b97459
@@ -280,3 +284,7 @@ stages:
       hash: md5
       md5: 10512682c7eeba0c1ff9dbfaf1a43943
       size: 993532
+    - path: models/densenet121.onnx.data
+      hash: md5
+      md5: a2900f03bfdc2dc9539e0b3593e5a108
+      size: 28120320

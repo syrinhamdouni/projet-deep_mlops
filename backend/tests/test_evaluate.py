@@ -1,5 +1,6 @@
-﻿from contextlib import nullcontext
+from contextlib import nullcontext
 import json
+from pathlib import Path
 
 import pytest
 import torch
@@ -52,6 +53,9 @@ def configure_fake_evaluation(monkeypatch, mlflow_calls=None):
     )
     monkeypatch.setattr(evaluation.mlflow, "set_tracking_uri", lambda uri: None)
     monkeypatch.setattr(
+        evaluation, "set_architecture_experiment", lambda architecture: architecture
+    )
+    monkeypatch.setattr(
         evaluation.mlflow, "start_run",
         lambda **kwargs: nullcontext(),
     )
@@ -73,7 +77,7 @@ def configure_fake_evaluation(monkeypatch, mlflow_calls=None):
     )
     monkeypatch.setattr(
         evaluation.mlflow, "log_artifact",
-        lambda value: mlflow_calls["artifacts"].append(value),
+        lambda value, **kwargs: mlflow_calls["artifacts"].append(value),
     )
 
     return mlflow_calls
@@ -129,4 +133,15 @@ def test_evaluate_logs_metrics_to_mlflow(monkeypatch, tmp_path):
     assert len(calls["metrics"]) == 1
     assert calls["metrics"][0]["accuracy"] == 1.0
     assert calls["metrics"][0]["f1_weighted"] == 1.0
-    assert len(calls["artifacts"]) == 2
+    for name in (
+        "test_accuracy", "test_precision", "test_recall", "test_f1_score",
+        "test_weighted_precision", "test_weighted_recall", "test_weighted_f1_score",
+    ):
+        assert calls["metrics"][0][name] == 1.0
+    logged = {Path(str(path)).name for path in calls["artifacts"]}
+    assert "baseline_cnn_test_metrics.json" in logged
+    assert {
+        "test_classification_report.json",
+        "test_classification_report.txt",
+        "test_confusion_matrix.json",
+    } <= logged

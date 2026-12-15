@@ -124,6 +124,7 @@ stages:
       - src/models/export_onnx.py
     outs:
       - models/model.onnx
+      - models/model.onnx.data
   export_densenet:
     cmd: python -m src.models.export_onnx --checkpoint models/densenet121_best.pt --output models/densenet121.onnx
     deps:
@@ -132,3 +133,4 @@ stages:
       - src/models/export_onnx.py
     outs:
       - models/densenet121.onnx
+      - models/densenet121.onnx.data
