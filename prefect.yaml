@@ -1,48 +1,31 @@
 ---
-# Welcome to your prefect.yaml file! You can use this file for
-# storing and managing configuration for deploying your flows.
-# We recommend committing this file to source control along
-# with your flow code.
-
-# Generic metadata about this project
+# FarmPulse Prefect project.
+# Register everything with `prefect deploy --all` from the repository root.
+# Schedules use Africa/Tunis. Expensive operations (training, evaluation, ONNX export,
+# data preparation) have no schedule: run them on demand from the UI or CLI.
+# Periodic retraining stays in the GitHub Actions CT workflow (weekly).
 name: farmpulse
 prefect-version: 3.9.5
 
-# build section allows you to manage and build docker images
 build: null
-
-# push section allows you to manage if and how this project
-# is uploaded to remote locations
 push: null
 
-# pull section allows you to provide instructions for cloning
-# this project in remote locations
 pull:
 - prefect.deployments.steps.set_working_directory:
     directory: "{{ prefect.variables.farmpulse_project_dir }}"
 
-# the deployments section allows you to provide configuration
-# for deploying flows
-deployments:
-- name: farmpulse-monitoring-daily
-  version: null
-  tags: []
-  concurrency_limit: 1
-  description: null
-  entrypoint: orchestration/flows.py:farmpulse_monitoring
-  parameters: {}
-  work_pool:
-    name: farmpulse-process-pool
-    work_queue_name: null
-    job_variables: {}
-  schedules:
-  - cron: 0 8 * * *
-    timezone: Africa/Tunis
-    day_or: true
+definitions:
+  work_pools:
+    process_pool: &process_pool
+      name: farmpulse-process-pool
+      work_queue_name: null
+      job_variables: {}
 
+deployments:
+# ---------------------------------------------------------------- data -----
 - name: farmpulse-data-lifecycle-weekly
   version: null
-  tags: []
+  tags: [farmpulse, data, ingestion, scheduled]
   concurrency_limit: 1
   description: "Weekly incoming-data validation and retraining preflight. Import and training disabled by default."
   entrypoint: orchestration/flows.py:farmpulse_data_lifecycle
@@ -51,11 +34,133 @@ deployments:
     approve_import: false
     execute_training: false
     dataset_name: plantdoc
-  work_pool:
-    name: farmpulse-process-pool
-    work_queue_name: null
-    job_variables: {}
+  work_pool: *process_pool
   schedules:
   - cron: "0 9 * * 1"
+    timezone: Africa/Tunis
+    day_or: true
+
+- name: farmpulse-data-validation-daily
+  tags: [farmpulse, data, validation, scheduled]
+  concurrency_limit: 1
+  description: "Daily check of data/raw against data/raw.dvc and of the train/val/test manifests."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_data_validation
+  parameters: {}
+  work_pool: *process_pool
+  schedules:
+  - cron: "0 6 * * *"
+    timezone: Africa/Tunis
+
+- name: farmpulse-data-preparation-manual
+  tags: [farmpulse, data, preparation, manual]
+  concurrency_limit: 1
+  description: "On demand: DVC `prepare` stage, then manifest validation."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_data_preparation
+  parameters: {}
+  work_pool: *process_pool
+
+# --------------------------------------------------------------- model -----
+- name: farmpulse-model-training-manual
+  tags: [farmpulse, model, training, manual]
+  concurrency_limit: 1
+  description: "On demand only. Dry run by default (execute=false). Candidate mode trains into models/candidates/<flow-run-id> and tracks the run in MLflow."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_model_training
+  parameters:
+    architecture: efficientnet_b0
+    epochs: 1
+    execute: false
+    mode: candidate
+  work_pool: *process_pool
+
+- name: farmpulse-model-evaluation-manual
+  tags: [farmpulse, model, evaluation, manual]
+  concurrency_limit: 1
+  description: "On demand: evaluates a checkpoint on the held-out test split and logs the results to MLflow."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_model_evaluation
+  parameters:
+    architecture: efficientnet_b0
+    split: test
+  work_pool: *process_pool
+
+- name: farmpulse-model-export-onnx-manual
+  tags: [farmpulse, model, onnx, manual]
+  concurrency_limit: 1
+  description: "On demand: ONNX export into models/candidates/<flow-run-id> and ONNX Runtime vs PyTorch check."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_model_export_onnx
+  parameters:
+    architecture: efficientnet_b0
+  work_pool: *process_pool
+
+- name: farmpulse-model-availability-6h
+  tags: [farmpulse, model, availability, scheduled]
+  concurrency_limit: 1
+  description: "Every 6 hours: deployable model files, hashes, ONNX Runtime inference and MLflow @production alias."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_model_availability
+  parameters: {}
+  work_pool: *process_pool
+  schedules:
+  - cron: "0 */6 * * *"
+    timezone: Africa/Tunis
+
+# ------------------------------------------------- serving & monitoring -----
+- name: farmpulse-api-health-15min
+  tags: [farmpulse, api, health, scheduled]
+  concurrency_limit: 1
+  description: "Every 15 minutes: /health of the staging and production APIs (development reported but optional)."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_api_health_check
+  parameters:
+    required_environments: [staging, production]
+  work_pool: *process_pool
+  schedules:
+  - interval: 900
+    timezone: Africa/Tunis
+
+- name: farmpulse-model-monitoring-hourly
+  tags: [farmpulse, monitoring, drift, scheduled]
+  concurrency_limit: 1
+  description: "Hourly: prediction volume, latency, confidence and PSI drift from the API, plus Prometheus alerts."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_model_monitoring
+  parameters:
+    api_url: http://127.0.0.1:8002
+    prometheus_url: http://127.0.0.1:9090
+    fail_on_alert: false
+  work_pool: *process_pool
+  schedules:
+  - cron: "5 * * * *"
+    timezone: Africa/Tunis
+
+- name: farmpulse-deployment-verification-daily
+  tags: [farmpulse, deployment, scheduled]
+  concurrency_limit: 1
+  description: "Daily: model version served by staging/production vs the MLflow @production alias (deployment is done by the GitHub CD workflow)."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_deployment_verification
+  parameters:
+    fail_on_mismatch: false
+  work_pool: *process_pool
+  schedules:
+  - cron: "30 7 * * *"
+    timezone: Africa/Tunis
+
+- name: farmpulse-pipeline-health-daily
+  tags: [farmpulse, health, scheduled]
+  concurrency_limit: 1
+  description: "Daily end-to-end health: DVC status, MLflow store, deployable model and APIs."
+  entrypoint: orchestration/mlops_flows.py:farmpulse_pipeline_health
+  parameters: {}
+  work_pool: *process_pool
+  schedules:
+  - cron: "0 7 * * *"
+    timezone: Africa/Tunis
+
+- name: farmpulse-monitoring-daily
+  version: null
+  tags: [farmpulse, legacy, scheduled]
+  concurrency_limit: 1
+  description: "Legacy dry-run audit of the DVC pipeline and raw data (superseded by farmpulse-pipeline-health-daily)."
+  entrypoint: orchestration/flows.py:farmpulse_monitoring
+  parameters: {}
+  work_pool: *process_pool
+  schedules:
+  - cron: 0 8 * * *
     timezone: Africa/Tunis
     day_or: true

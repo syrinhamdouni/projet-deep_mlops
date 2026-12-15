@@ -18,6 +18,7 @@ from src.utils.tracking import (
     dataset_version,
     log_classification_artifacts,
     mlflow_tracking_uri,
+    orchestration_tags,
     run_tags,
     set_architecture_experiment,
     summary_metrics_from_report,
@@ -80,6 +81,9 @@ def evaluate(
         # Attach the held-out evaluation to the run that produced the checkpoint,
         # so training, evaluation and the registered model share one run.
         with mlflow.start_run(run_id=training_run_id):
+            mlflow.set_tags(
+                {f"evaluation_{key}": value for key, value in orchestration_tags().items()}
+            )
             mlflow.log_metrics(summary)
             mlflow.log_artifact(str(output), artifact_path="evaluation")
             log_classification_artifacts(

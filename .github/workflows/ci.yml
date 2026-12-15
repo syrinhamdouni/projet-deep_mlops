@@ -52,6 +52,7 @@ jobs:
       - run: python -m pip install -r orchestration/requirements.txt
       - run: python -m compileall -q orchestration
       - run: python -c "from orchestration.flows import farmpulse_data_lifecycle, farmpulse_monitoring; print('Prefect flows import successfully.')"
+      - run: python -c "import orchestration.mlops_flows as m; print(sorted(n for n in dir(m) if n.startswith('farmpulse_')))"
 
   container-builds:
     needs:

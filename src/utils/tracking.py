@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
@@ -73,7 +74,25 @@ def run_tags(architecture: str, **extra: str) -> dict[str, str]:
         "export_format": "ONNX",
         "experiment_type": experiment_type(architecture),
     }
+    tags.update(orchestration_tags())
     tags.update({key: str(value) for key, value in extra.items()})
+    return tags
+
+
+def orchestration_tags() -> dict[str, str]:
+    """Tags linking an MLflow run to the Prefect flow run that launched it.
+
+    Prefect flows in ``orchestration/mlops_flows.py`` pass these environment
+    variables to the training/evaluation subprocesses.
+    """
+    tags = {}
+    for key, env in (
+        ("prefect_flow_run_id", "FARMPULSE_PREFECT_FLOW_RUN_ID"),
+        ("prefect_flow_name", "FARMPULSE_PREFECT_FLOW_NAME"),
+    ):
+        value = os.environ.get(env)
+        if value:
+            tags[key] = value
     return tags
 
 
