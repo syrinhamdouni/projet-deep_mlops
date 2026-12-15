@@ -219,6 +219,13 @@ jobs:
               throw "Could not inspect previous Staging container"
             }
 
+            # Check the rollback image before pulling or stopping anything, so a missing
+            # rollback target never leaves the running Staging container stopped.
+            docker image inspect $previousImage --format '{{.Id}}' | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              throw "Rollback image $previousImage is not available locally; refusing deployment."
+            }
+
             $inspectOutput = docker inspect farmpulse-staging
             if ($LASTEXITCODE -ne 0) {
               throw "Could not inspect previous Staging mounts."
@@ -329,11 +336,6 @@ jobs:
             # Docker Compose finds its containers by project/service labels, so a renamed
             # container is still recreated (removed) by `compose up`. The rollback target is
             # the previous image + versioned model directory; keep the old container's logs.
-            docker image inspect $previousImage --format '{{.Id}}' | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-              throw "Rollback image $previousImage is not available locally; refusing deployment."
-            }
-
             $rollbackLogDir = "C:\Users\HP\Desktop\farmpulse\deploy-logs"
             New-Item -ItemType Directory -Force -Path $rollbackLogDir | Out-Null
             $rollbackLog = Join-Path $rollbackLogDir "staging-previous-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.log"
@@ -588,6 +590,13 @@ jobs:
               throw "Could not inspect previous Production container"
             }
 
+            # Check the rollback image before pulling or stopping anything, so a missing
+            # rollback target never leaves the running Production container stopped.
+            docker image inspect $previousImage --format '{{.Id}}' | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+              throw "Rollback image $previousImage is not available locally; refusing deployment."
+            }
+
             $inspectOutput = docker inspect farmpulse-production
             if ($LASTEXITCODE -ne 0) {
               throw "Could not inspect previous Production mounts."
@@ -699,11 +708,6 @@ jobs:
             # Docker Compose finds its containers by project/service labels, so a renamed
             # container is still recreated (removed) by `compose up`. The rollback target is
             # the previous image + versioned model directory; keep the old container's logs.
-            docker image inspect $previousImage --format '{{.Id}}' | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-              throw "Rollback image $previousImage is not available locally; refusing deployment."
-            }
-
             $rollbackLogDir = "C:\Users\HP\Desktop\farmpulse\deploy-logs"
             New-Item -ItemType Directory -Force -Path $rollbackLogDir | Out-Null
             $rollbackLog = Join-Path $rollbackLogDir "production-previous-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.log"
