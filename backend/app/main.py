@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,6 +45,17 @@ prediction_monitor = PredictionMonitor(
         str(ROOT / "backend" / "monitoring.db"),
     ),
 )
+# Inference runs in a worker thread so /health and /metrics stay responsive during a
+# prediction. Grad-CAM keeps activations/gradients on a shared object, so predictions
+# are serialised with a lock to keep each heatmap tied to its own image.
+_inference_lock = threading.Lock()
+
+
+def _predict_serialised(image_bytes: bytes):
+    with _inference_lock:
+        return engine.predict(image_bytes)
+
+
 app = FastAPI(title="FarmPulse Plant Disease API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
@@ -261,7 +273,9 @@ async def predict(file: UploadFile = File(...)) -> PredictionResponse:
         },
     ) as root_span:
         try:
-            predictions, gradcam_base64 = engine.predict(image_bytes)
+            predictions, gradcam_base64 = await run_in_threadpool(
+                _predict_serialised, image_bytes
+            )
         except ValueError as exc:
             root_span.set_attribute("error_type", type(exc).__name__)
             prediction_monitor.record_error("invalid_image")

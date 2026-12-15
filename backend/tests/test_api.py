@@ -117,3 +117,37 @@ def test_prometheus_endpoint_returns_metrics_text():
 
     assert response.media_type.startswith("text/plain")
     assert "farmpulse_predictions_total" in response.body.decode()
+
+
+def test_health_stays_responsive_during_prediction(monkeypatch):
+    """Inference runs in a worker thread: the event loop keeps serving /health."""
+    import time
+
+    monkeypatch.setattr(engine, "session", object())
+
+    def slow_predict(image_bytes):
+        time.sleep(0.5)
+        return [{"label": "Tomato_healthy", "confidence": 0.9}], "cG5n"
+
+    monkeypatch.setattr(engine, "predict", slow_predict)
+    monkeypatch.setattr(prediction_monitor, "record", lambda *args: None)
+
+    async def scenario():
+        upload = UploadFile(
+            BytesIO(_image_bytes()),
+            filename="plant.png",
+            headers=Headers({"content-type": "image/png"}),
+        )
+        prediction = asyncio.create_task(predict(upload))
+        await asyncio.sleep(0.05)
+        started = time.perf_counter()
+        status = Response()
+        await health(status)
+        health_seconds = time.perf_counter() - started
+        assert not prediction.done()
+        return health_seconds, await prediction
+
+    health_seconds, response = asyncio.run(scenario())
+
+    assert health_seconds < 0.2
+    assert response.predicted_class == "Tomato_healthy"
