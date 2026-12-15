@@ -18,7 +18,8 @@ concurrency:
 
 jobs:
   build-and-push:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Deploy only after a successful CI run triggered by a push (not a pull request).
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
     runs-on: ubuntu-latest
     outputs:
       image: ${{ steps.image.outputs.image }}
@@ -69,6 +70,7 @@ jobs:
       OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
       MLFLOW_TRACING_ENABLED: "false"
       MLFLOW_EXPERIMENT_NAME: FarmPulse-API-Tracing
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
     steps:
       - uses: actions/checkout@v4
@@ -128,7 +130,7 @@ jobs:
             }
           }
 
-          $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:GITHUB_SHA
+          $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:DEPLOY_SHA
           New-Item -ItemType Directory -Force -Path $modelVersionPath | Out-Null
 
           Copy-Item (Join-Path $modelSource "model.onnx") $modelVersionPath -Force
@@ -324,14 +326,23 @@ jobs:
               Stop-DeploymentContainer -ContainerName "farmpulse-staging"
             }
 
-            $staleContainerName = "farmpulse-staging-stale-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-
-            docker rename farmpulse-staging $staleContainerName
+            # Docker Compose finds its containers by project/service labels, so a renamed
+            # container is still recreated (removed) by `compose up`. The rollback target is
+            # the previous image + versioned model directory; keep the old container's logs.
+            docker image inspect $previousImage --format '{{.Id}}' | Out-Null
             if ($LASTEXITCODE -ne 0) {
-              throw "Could not preserve previous Staging container as $staleContainerName"
+              throw "Rollback image $previousImage is not available locally; refusing deployment."
             }
 
-            Write-Host "Previous Staging container preserved as $staleContainerName."
+            $rollbackLogDir = "C:\Users\HP\Desktop\farmpulse\deploy-logs"
+            New-Item -ItemType Directory -Force -Path $rollbackLogDir | Out-Null
+            $rollbackLog = Join-Path $rollbackLogDir "staging-previous-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.log"
+            $oldErrorActionPreference = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            docker logs --timestamps farmpulse-staging *> $rollbackLog
+            $ErrorActionPreference = $oldErrorActionPreference
+
+            Write-Host "Rollback target: image $previousImage, models $previousModelsPath. Previous container logs saved to $rollbackLog."
           }
 
           docker compose -p farmpulse-staging -f $compose up -d
@@ -428,6 +439,47 @@ jobs:
           $global:LASTEXITCODE = 0
           Write-Host "Staging deployment and health check successful."
 
+      - name: Smoke test Staging API
+        run: |
+          $base = "http://127.0.0.1:8001"
+
+          $served = Invoke-RestMethod -Uri "$base/model/metadata" -TimeoutSec 30
+          $expected = Get-Content -Raw (Join-Path $env:FARMPULSE_MODELS_PATH "model.json") | ConvertFrom-Json
+          if ($expected.registered_model -and $expected.model_version) {
+            $expectedVersion = "$($expected.registered_model)/v$($expected.model_version)"
+            if ($served.model_version -ne $expectedVersion) {
+              throw "Staging serves '$($served.model_version)', expected '$expectedVersion'."
+            }
+          }
+          Write-Host "Model served by Staging: $($served.model_version) ($($served.architecture), $($served.classes.Count) classes)"
+
+          $metrics = Invoke-WebRequest -Uri "$base/metrics" -UseBasicParsing -TimeoutSec 30
+          if ($metrics.StatusCode -ne 200 -or $metrics.Content -notmatch "farmpulse_predictions_total") {
+            throw "Staging /metrics does not expose FarmPulse metrics."
+          }
+
+          # Synthetic image: checks the full inference path (ONNX + Grad-CAM), not model quality.
+          Add-Type -AssemblyName System.Drawing
+          $imagePath = Join-Path $env:RUNNER_TEMP "farmpulse-smoke.png"
+          $bitmap = New-Object System.Drawing.Bitmap 224, 224
+          $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+          $graphics.Clear([System.Drawing.Color]::FromArgb(70, 120, 40))
+          $graphics.Dispose()
+          $bitmap.Save($imagePath, [System.Drawing.Imaging.ImageFormat]::Png)
+          $bitmap.Dispose()
+
+          $responsePath = Join-Path $env:RUNNER_TEMP "farmpulse-smoke.json"
+          & curl.exe --noproxy "*" --fail --silent --show-error --max-time 120 `
+            -F "file=@$imagePath;type=image/png" --output $responsePath "$base/predict"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Staging /predict failed (curl exit code $LASTEXITCODE)."
+          }
+          $prediction = Get-Content -Raw $responsePath | ConvertFrom-Json
+          if ($served.classes -notcontains $prediction.predicted_class) {
+            throw "Staging /predict returned an unknown class: $($prediction.predicted_class)"
+          }
+          Write-Host "Staging /predict OK: $($prediction.predicted_class) in $([math]::Round($prediction.latency_ms)) ms"
+
   deploy-production:
     defaults:
       run:
@@ -448,6 +500,7 @@ jobs:
       OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
       MLFLOW_TRACING_ENABLED: "false"
       MLFLOW_EXPERIMENT_NAME: FarmPulse-API-Tracing
+      DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
       GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
       PROMETHEUS_PORT: "9091"
       GRAFANA_PORT: "3002"
@@ -510,7 +563,7 @@ jobs:
             }
           }
 
-          $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:GITHUB_SHA
+          $modelVersionPath = Join-Path "C:\Users\HP\Desktop\farmpulse\deploy-models" $env:DEPLOY_SHA
           New-Item -ItemType Directory -Force -Path $modelVersionPath | Out-Null
 
           Copy-Item (Join-Path $modelSource "model.onnx") $modelVersionPath -Force
@@ -643,14 +696,23 @@ jobs:
               Stop-DeploymentContainer -ContainerName "farmpulse-production"
             }
 
-            $staleContainerName = "farmpulse-production-stale-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-
-            docker rename farmpulse-production $staleContainerName
+            # Docker Compose finds its containers by project/service labels, so a renamed
+            # container is still recreated (removed) by `compose up`. The rollback target is
+            # the previous image + versioned model directory; keep the old container's logs.
+            docker image inspect $previousImage --format '{{.Id}}' | Out-Null
             if ($LASTEXITCODE -ne 0) {
-              throw "Could not preserve previous Production container as $staleContainerName"
+              throw "Rollback image $previousImage is not available locally; refusing deployment."
             }
 
-            Write-Host "Previous Production container preserved as $staleContainerName."
+            $rollbackLogDir = "C:\Users\HP\Desktop\farmpulse\deploy-logs"
+            New-Item -ItemType Directory -Force -Path $rollbackLogDir | Out-Null
+            $rollbackLog = Join-Path $rollbackLogDir "production-previous-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT.log"
+            $oldErrorActionPreference = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            docker logs --timestamps farmpulse-production *> $rollbackLog
+            $ErrorActionPreference = $oldErrorActionPreference
+
+            Write-Host "Rollback target: image $previousImage, models $previousModelsPath. Previous container logs saved to $rollbackLog."
           }
 
           $healthUrl = "http://127.0.0.1:8002/health"

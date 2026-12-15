@@ -77,7 +77,17 @@ jobs:
             python -m dvc remote modify storage --local password "$DVC_REMOTE_PASSWORD"
           fi
 
-          python -m dvc pull -r storage data/raw data/processed models/best.pt models/model.onnx models/model.onnx.data
+          # ~20k objects: a truncated HTTP transfer (TransferEncodingError) must not fail the
+          # whole run. Retries only fetch what is still missing from the DVC cache.
+          for attempt in 1 2 3; do
+            if python -m dvc pull -r storage --jobs 4 data/raw data/processed models/best.pt models/model.onnx models/model.onnx.data; then
+              exit 0
+            fi
+            echo "dvc pull attempt $attempt failed; retrying in $((attempt * 30))s" >&2
+            sleep $((attempt * 30))
+          done
+          echo "dvc pull failed after 3 attempts" >&2
+          exit 1
 
       - name: Retraining preflight
         run: python -m dvc repro --dry evaluate export

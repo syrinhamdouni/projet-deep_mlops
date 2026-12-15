@@ -71,11 +71,23 @@ Then open `http://localhost:5000`.
 ## Docker Compose
 
 ```powershell
-docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up --build
+dvc pull models/model.onnx models/model.onnx.data models/best.pt
+docker compose up -d --build
+docker compose ps
 ```
 
-This starts the API on `http://localhost:8000`, Prometheus on
-`http://localhost:9090`, and Grafana on `http://localhost:3001`. Start the
+`docker-compose.yml` starts the whole demo stack: the API on
+`http://localhost:8000`, Prometheus on `http://localhost:9090`, and Grafana on
+`http://localhost:3001`. Prometheus and Grafana are defined in
+`docker-compose.monitoring.yml` (also used by the production deployment) and
+extended by `docker-compose.yml`. Prometheus waits for the API healthcheck,
+Grafana waits for Prometheus. All services restart automatically
+(`unless-stopped`). Data persists in the named volumes
+`farmpulse_farmpulse-api-monitoring` (prediction monitoring SQLite),
+`farmpulse_farmpulse-prometheus-data` and `farmpulse_farmpulse-grafana-data`.
+Stop the stack with `docker compose down` (add `-v` only to erase these
+volumes). `models/` is mounted read-only, so the image carries no model and no
+host path. Start the
 frontend and MLflow separately as described in their sections. Training is
 intentionally run on the host (or a GPU runner), not during API image build.
 The API container installs the lean runtime set in
@@ -151,7 +163,20 @@ git push origin main
 ```
 
 After the push, open `Actions` in GitHub. The runner must remain online for the
-staging and production jobs. If CI fails, CD is not started. Continuous
+staging and production jobs. Started by hand with `run.cmd`, it stops at every
+reboot; register it to start at sign-in (a user task, so it can reach Docker
+Desktop and the project venv), and enable "Start Docker Desktop when you sign
+in":
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\register-runner-autostart.ps1
+```
+
+The `production` environment requires a reviewer: CD deploys staging, runs a
+smoke test (`/model/metadata` version, `/metrics`, a real `/predict`), then
+waits for approval before production. Rollback uses the previous image and its
+versioned model directory; the replaced container's logs are kept in
+`deploy-logs/`. If CI fails, CD is not started. Continuous
 Training and deployment need a real DVC remote configured with
 `DVC_REMOTE_URL`; the local Windows DVC path is intentionally not portable to
 GitHub-hosted runners. The self-hosted runner keeps each commit's ONNX files
@@ -258,6 +283,43 @@ prefect deploy --all
 The Prefect UI is at `http://127.0.0.1:4200`. Keep the server and worker
 running for scheduled executions.
 
+`orchestration/mlops_flows.py` wraps the project's real operations. Each
+deployment is tagged (`data`, `model`, `api`, `monitoring`, `scheduled`,
+`manual`) for filtering in the UI:
+
+| Flow | Deployment | Schedule (Africa/Tunis) |
+|---|---|---|
+| FarmPulse Data Lifecycle (ingestion) | `farmpulse-data-lifecycle-weekly` | Monday 09:00 |
+| FarmPulse Data Validation | `farmpulse-data-validation-daily` | daily 06:00 |
+| FarmPulse Data Preparation (`dvc repro prepare`) | `farmpulse-data-preparation-manual` | manual |
+| FarmPulse Model Training | `farmpulse-model-training-manual` | manual, dry run unless `execute=true` |
+| FarmPulse Model Evaluation | `farmpulse-model-evaluation-manual` | manual |
+| FarmPulse Model Export ONNX | `farmpulse-model-export-onnx-manual` | manual |
+| FarmPulse Model Availability Check | `farmpulse-model-availability-6h` | every 6 h |
+| FarmPulse API Health Check | `farmpulse-api-health-15min` | every 15 min |
+| FarmPulse Model Monitoring | `farmpulse-model-monitoring-hourly` | hourly at :05 |
+| FarmPulse Deployment Verification | `farmpulse-deployment-verification-daily` | daily 07:30 |
+| FarmPulse Pipeline Health Check | `farmpulse-pipeline-health-daily` | daily 07:00 |
+| FarmPulse Monitoring (legacy audit) | `farmpulse-monitoring-daily` | daily 08:00 |
+
+Training is never scheduled in Prefect: periodic retraining is the weekly
+GitHub Actions CT workflow. The training flow's `candidate` mode writes to
+`models/candidates/<flow-run-id>` (git-ignored) and leaves the deployed model
+untouched. `dvc` mode runs the DVC stage with a temporary epoch override.
+
+Training and evaluation flows pass the Prefect flow-run id to the scripts.
+`src.utils.tracking` writes it as the `prefect_flow_run_id` tag of the MLflow
+run, and the flow publishes the MLflow run link as a Prefect artifact. Results
+(class distribution, API health, monitoring snapshot, served vs registry
+version, per-class evaluation, ONNX check) are Prefect artifacts, listed in the
+UI under **Artifacts**.
+
+Run one deployment by hand:
+
+```powershell
+prefect deployment run "FarmPulse Model Evaluation/farmpulse-model-evaluation-manual" -p architecture=densenet121
+```
+
 ## MLOps workflow
 
 1. Put new PlantVillage images in `data/raw`, then run `dvc add data/raw`.
@@ -355,13 +417,23 @@ volumes. The API exposes:
 - `/health`: model readiness, used by the deployment health check.
 
 The provisioned Grafana dashboard is available at `http://localhost:3001`
-(default local login `admin` / `admin`). Set `GRAFANA_ADMIN_PASSWORD` in `.env`
-before exposing Grafana beyond localhost. Configure the same-named GitHub
+(login `admin` with `GRAFANA_ADMIN_PASSWORD` from `.env`; `admin` only if it is
+unset). Grafana reads this variable only when its data volume is first
+created. To apply a new password to an existing volume:
+
+```powershell
+docker exec farmpulse-grafana-1 sh -c 'grafana cli --homepath /usr/share/grafana admin reset-admin-password "$GF_SECURITY_ADMIN_PASSWORD"'
+``` Configure the same-named GitHub
 Actions secret in the production environment to change the production Grafana
 password from its local-only fallback. Prometheus evaluates alerts for API
 availability, input brightness and prediction-distribution drift, error
 bursts, high latency, and low confidence. View active alerts at
 `http://localhost:9090/alerts`.
+`PredictionLatencyHigh` fires on the 24-hour mean latency. The first request
+after a container start includes model warm-up, so with only a few predictions
+a single slow call dominates the mean. The alert is meaningful once traffic is
+representative; it clears when the slow calls leave the 24-hour window or
+enough normal predictions bring the mean under 2 s.
 The production deployment starts its own Prometheus and Grafana instances on
 the deployment host at ports 9091 and 3002, scraping the production API over
 the private Compose network.
