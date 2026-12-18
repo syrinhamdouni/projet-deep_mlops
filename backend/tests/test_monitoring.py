@@ -121,3 +121,72 @@ def test_monitoring_migrates_existing_database_and_exports_prometheus_metrics(
     assert "farmpulse_prediction_drift_suspected" not in metrics
 
     monitor.close()
+
+
+def _parse_prometheus(text: str) -> dict[str, float]:
+    samples = {}
+    for line in text.splitlines():
+        if line and not line.startswith("#"):
+            name, value = line.rsplit(" ", 1)
+            samples[name] = float(value)
+    return samples
+
+
+def test_lifetime_metrics_are_exported_when_last_24h_is_empty(tmp_path):
+    db_path = tmp_path / "monitoring.db"
+    monitor = PredictionMonitor({"healthy": 0.5, "diseased": 0.5}, db_path)
+    monitor.record("healthy", 0.8, 100.0, 0.4)
+    monitor.record("diseased", 0.6, 300.0, 0.6)
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "UPDATE predictions SET timestamp = datetime('now', '-3 days')"
+        )
+
+    samples = _parse_prometheus(monitor.prometheus_metrics())
+
+    # No prediction in the last 24h: windowed means are absent, not invented.
+    assert samples["farmpulse_prediction_count_24h"] == 0
+    assert "farmpulse_prediction_latency_ms_mean_24h" not in samples
+    assert "farmpulse_prediction_confidence_mean_24h" not in samples
+    # Lifetime values come from the persisted predictions.
+    assert samples["farmpulse_prediction_latency_ms_mean"] == 200.0
+    assert abs(samples["farmpulse_prediction_confidence_mean"] - 0.7) < 1e-9
+    assert abs(samples["farmpulse_input_brightness_mean"] - 0.5) < 1e-9
+    assert samples['farmpulse_prediction_class_count{class="healthy"}'] == 1
+    assert samples['farmpulse_prediction_class_count{class="diseased"}'] == 1
+    # Known classes are exported with a real count of 0 for the 24h window.
+    assert samples['farmpulse_prediction_class_count_24h{class="healthy"}'] == 0
+    assert samples['farmpulse_prediction_class_count_24h{class="diseased"}'] == 0
+
+    monitor.close()
+
+
+def test_drift_status_and_sample_sizes_are_exported(tmp_path):
+    monitor = PredictionMonitor({"healthy": 1.0}, tmp_path / "monitoring.db")
+    for _ in range(5):
+        monitor.record("healthy", 0.9, 10.0, 0.5)
+
+    samples = _parse_prometheus(monitor.prometheus_metrics())
+
+    assert samples["farmpulse_drift_min_samples"] == 30
+    assert samples['farmpulse_prediction_drift_status{status="collecting"}'] == 1
+    assert samples['farmpulse_prediction_drift_status{status="stable"}'] == 0
+    assert samples['farmpulse_input_drift_status{status="collecting"}'] == 1
+    assert samples["farmpulse_input_brightness_samples_24h"] == 5
+    assert samples["farmpulse_input_brightness_reference_samples"] == 0
+    assert "farmpulse_prediction_distribution_psi_24h" not in samples
+
+    monitor.close()
+
+
+def test_empty_database_exports_no_lifetime_means(tmp_path):
+    monitor = PredictionMonitor({"healthy": 1.0}, tmp_path / "empty.db")
+
+    samples = _parse_prometheus(monitor.prometheus_metrics())
+
+    assert samples["farmpulse_predictions_total"] == 0
+    assert "farmpulse_prediction_latency_ms_mean" not in samples
+    assert "farmpulse_prediction_confidence_mean" not in samples
+    assert samples['farmpulse_prediction_drift_status{status="collecting"}'] == 1
+
+    monitor.close()

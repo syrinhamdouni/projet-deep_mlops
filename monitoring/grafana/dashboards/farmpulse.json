@@ -2,10 +2,13 @@
   "id": null,
   "uid": "farmpulse-mlops",
   "title": "FarmPulse MLOps Monitoring",
-  "tags": ["farmpulse", "mlops"],
+  "tags": [
+    "farmpulse",
+    "mlops"
+  ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "15s",
   "time": {
     "from": "now-24h",
@@ -14,52 +17,196 @@
   "panels": [
     {
       "id": 1,
-      "title": "Predictions in last 24h",
-      "type": "timeseries",
+      "type": "stat",
+      "title": "Predictions (total)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 12,
+        "h": 4,
+        "w": 6,
         "x": 0,
         "y": 0
       },
       "targets": [
         {
-          "expr": "farmpulse_prediction_count_24h",
-          "legendFormat": "Predictions",
-          "refId": "A"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_predictions_total",
+          "legendFormat": "Total"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "description": "Toutes les prédictions persistées (SQLite).",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      }
     },
     {
       "id": 2,
-      "title": "Prediction class distribution (24h)",
-      "type": "timeseries",
+      "type": "stat",
+      "title": "Predictions in last 24h",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "h": 8,
-        "w": 12,
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_prediction_count_24h",
+          "legendFormat": "24h"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Prediction errors (total / 24h)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
         "x": 12,
         "y": 0
       },
       "targets": [
         {
-          "expr": "farmpulse_prediction_class_count_24h",
-          "legendFormat": "{{class}}",
-          "refId": "A"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_prediction_errors_total",
+          "legendFormat": "Total"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "farmpulse_prediction_errors_24h",
+          "legendFormat": "24h"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value_and_name"
+      }
     },
     {
-      "id": 3,
-      "title": "Prediction PSI",
+      "id": 4,
+      "type": "stat",
+      "title": "Drift status",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_prediction_drift_status == 1",
+          "legendFormat": "Prédictions : {{status}}"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "farmpulse_input_drift_status == 1",
+          "legendFormat": "Luminosité : {{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "description": "collecting = moins de 30 observations : le PSI n'est pas encore calculé.",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "name"
+      }
+    },
+    {
+      "id": 5,
       "type": "timeseries",
+      "title": "Mean latency (ms)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -68,25 +215,40 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 8
+        "y": 4
       },
       "targets": [
         {
-          "expr": "farmpulse_prediction_distribution_psi_24h",
-          "legendFormat": "Prediction PSI",
-          "refId": "A"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_prediction_latency_ms_mean_24h",
+          "legendFormat": "Moyenne 24 h"
         },
         {
-          "expr": "farmpulse_input_brightness_psi_24h",
-          "legendFormat": "Input brightness PSI",
-          "refId": "B"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "farmpulse_prediction_latency_ms_mean",
+          "legendFormat": "Moyenne historique"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "noValue": "Aucune prédiction sur les dernières 24 h"
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 4,
-      "title": "Mean latency (ms)",
+      "id": 6,
       "type": "timeseries",
+      "title": "Mean confidence",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -95,20 +257,42 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 8
+        "y": 4
       },
       "targets": [
         {
-          "expr": "farmpulse_prediction_latency_ms_mean_24h",
-          "legendFormat": "Latency",
-          "refId": "A"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_prediction_confidence_mean_24h",
+          "legendFormat": "Moyenne 24 h"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "farmpulse_prediction_confidence_mean",
+          "legendFormat": "Moyenne historique"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "Aucune prédiction sur les dernières 24 h",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      }
     },
     {
-      "id": 5,
-      "title": "Mean confidence",
+      "id": 7,
       "type": "timeseries",
+      "title": "Mean input brightness",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -117,20 +301,120 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 8
+        "y": 4
       },
       "targets": [
         {
-          "expr": "farmpulse_prediction_confidence_mean_24h",
-          "legendFormat": "Confidence",
-          "refId": "A"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_input_brightness_mean_24h",
+          "legendFormat": "Moyenne 24 h"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "farmpulse_input_brightness_mean",
+          "legendFormat": "Moyenne historique"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Aucune prédiction sur les dernières 24 h",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "description": "Luminosité moyenne (0-1) des images reçues."
     },
     {
-      "id": 6,
-      "title": "Prediction errors (24h)",
+      "id": 8,
+      "type": "bargauge",
+      "title": "Prediction class distribution (total)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sort_desc(farmpulse_prediction_class_count)",
+          "legendFormat": "{{class}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Aucune prédiction enregistrée"
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showUnfilled": true
+      }
+    },
+    {
+      "id": 9,
       "type": "timeseries",
+      "title": "Prediction class distribution (24h)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_prediction_class_count_24h > 0",
+          "legendFormat": "{{class}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Aucune prédiction sur les dernières 24 h"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Prediction PSI",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -139,20 +423,53 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 16
+        "y": 21
       },
       "targets": [
         {
-          "expr": "farmpulse_prediction_errors_24h",
-          "legendFormat": "Errors",
-          "refId": "A"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_prediction_distribution_psi_24h",
+          "legendFormat": "PSI prédictions"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "farmpulse_input_brightness_psi_24h",
+          "legendFormat": "PSI luminosité"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "PSI pas encore calculé : il faut au moins 30 prédictions sur 24 h (voir le panneau d'échantillons)",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.2
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "description": "PSI ≥ 0,2 = dérive suspectée."
     },
     {
-      "id": 7,
-      "title": "Mean input brightness",
+      "id": 11,
       "type": "timeseries",
+      "title": "PSI sample size vs required",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -161,15 +478,80 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 16
+        "y": 21
       },
       "targets": [
         {
-          "expr": "farmpulse_input_brightness_mean_24h",
-          "legendFormat": "Brightness",
-          "refId": "A"
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_prediction_count_24h",
+          "legendFormat": "Prédictions 24 h"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "farmpulse_input_brightness_samples_24h",
+          "legendFormat": "Luminosités 24 h"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "expr": "farmpulse_input_brightness_reference_samples",
+          "legendFormat": "Luminosités de référence (24 h - 30 j)"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "D",
+          "expr": "farmpulse_drift_min_samples",
+          "legendFormat": "Minimum requis"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Prediction errors (24h)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "farmpulse_prediction_errors_24h",
+          "legendFormat": "Erreurs 24 h"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
     }
   ]
 }

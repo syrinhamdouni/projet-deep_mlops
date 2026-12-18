@@ -6,6 +6,10 @@ import threading
 from collections import Counter
 from pathlib import Path
 
+# Minimum number of observations before a PSI drift score is computed.
+DRIFT_MIN_SAMPLES = 30
+DRIFT_STATUSES = ("unavailable", "collecting", "stable", "drift_suspected")
+
 
 class PredictionMonitor:
     def __init__(
@@ -121,7 +125,8 @@ class PredictionMonitor:
                 "SELECT COUNT(*) FROM predictions"
             ).fetchone()[0]
             lifetime_averages = self._connection.execute(
-                "SELECT AVG(confidence), AVG(latency_ms) FROM predictions"
+                "SELECT AVG(confidence), AVG(latency_ms), AVG(input_brightness) "
+                "FROM predictions"
             ).fetchone()
             lifetime_counts = self._connection.execute(
                 """
@@ -168,10 +173,13 @@ class PredictionMonitor:
             ),
             "input_drift_status": "collecting",
             "input_brightness_psi": None,
+            "lifetime_mean_input_brightness": lifetime_averages[2],
+            "input_brightness_count_24h": len(brightness_values),
+            "input_brightness_reference_count": len(historical_brightness),
         }
 
         if self.training_distribution:
-            if count < 30:
+            if count < DRIFT_MIN_SAMPLES:
                 result["drift_status"] = "collecting"
             else:
                 classes = set(self.training_distribution) | set(counts)
@@ -186,7 +194,10 @@ class PredictionMonitor:
                 )
 
         reference_brightness = [row[0] for row in historical_brightness]
-        if len(brightness_values) >= 30 and len(reference_brightness) >= 30:
+        if (
+            len(brightness_values) >= DRIFT_MIN_SAMPLES
+            and len(reference_brightness) >= DRIFT_MIN_SAMPLES
+        ):
             boundaries = [0.2, 0.4, 0.6, 0.8]
             expected = self._histogram(reference_brightness, boundaries)
             observed = self._histogram(brightness_values, boundaries)
@@ -262,11 +273,43 @@ class PredictionMonitor:
             if value is not None:
                 lines.extend([f"# TYPE {metric} gauge", f"{metric} {value}"])
 
+        # Lifetime values are always available once a prediction exists, so the
+        # dashboard has real data even when nothing was predicted in the last 24h
+        # (the *_24h gauges are only exported when the window is not empty).
+        lifetime_metrics = (
+            ("farmpulse_prediction_latency_ms_mean", "mean_latency_ms"),
+            ("farmpulse_prediction_confidence_mean", "mean_confidence"),
+            ("farmpulse_input_brightness_mean", "lifetime_mean_input_brightness"),
+        )
+        for metric, key in lifetime_metrics:
+            value = snapshot[key]
+            if value is not None:
+                lines.extend([f"# TYPE {metric} gauge", f"{metric} {value}"])
+
+        # Drift state and the sample sizes the PSI needs, so "no PSI yet" is visible.
+        lines.extend(
+            [
+                "# TYPE farmpulse_drift_min_samples gauge",
+                f"farmpulse_drift_min_samples {DRIFT_MIN_SAMPLES}",
+                "# TYPE farmpulse_input_brightness_samples_24h gauge",
+                "farmpulse_input_brightness_samples_24h "
+                f"{snapshot['input_brightness_count_24h']}",
+                "# TYPE farmpulse_input_brightness_reference_samples gauge",
+                "farmpulse_input_brightness_reference_samples "
+                f"{snapshot['input_brightness_reference_count']}",
+            ]
+        )
         drift_metrics = (
             ("prediction", snapshot["drift_status"]),
             ("input", snapshot["input_drift_status"]),
         )
         for metric, status in drift_metrics:
+            lines.append(f"# TYPE farmpulse_{metric}_drift_status gauge")
+            lines.extend(
+                f'farmpulse_{metric}_drift_status{{status="{state}"}} '
+                f"{int(status == state)}"
+                for state in DRIFT_STATUSES
+            )
             if status in {"stable", "drift_suspected"}:
                 lines.extend(
                     [
@@ -276,14 +319,25 @@ class PredictionMonitor:
                         f"{int(status == 'drift_suspected')}",
                     ]
                 )
-        for label, amount in snapshot["predicted_class_counts_24h"].items():
-            escaped_label = (
-                label.replace("\\", "\\\\")
-                .replace('"', '\\"')
-                .replace("\n", "\\n")
-            )
+
+        def class_label(label: str) -> str:
+            return label.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+        # 24h counts: every known class is exported, with 0 when it was not predicted.
+        counts_24h = {
+            name: 0 for name in (self.training_distribution or {})
+        }
+        counts_24h.update(snapshot["predicted_class_counts_24h"])
+        lines.append("# TYPE farmpulse_prediction_class_count_24h gauge")
+        for label, amount in sorted(counts_24h.items()):
             lines.append(
-                f'farmpulse_prediction_class_count_24h{{class="{escaped_label}"}} '
+                f'farmpulse_prediction_class_count_24h{{class="{class_label(label)}"}} '
+                f"{amount}"
+            )
+        lines.append("# TYPE farmpulse_prediction_class_count gauge")
+        for label, amount in sorted(snapshot["predicted_class_counts"].items()):
+            lines.append(
+                f'farmpulse_prediction_class_count{{class="{class_label(label)}"}} '
                 f"{amount}"
             )
         return "\n".join(lines) + "\n"
